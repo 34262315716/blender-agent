@@ -353,6 +353,140 @@ def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     raise CommandError("E_BAD_ARGS", f"unsupported text verb {verb!r}")
 
 
+# ------------------------------------------------------------------ animation
+
+
+def _channelbag(obj: Any) -> Any:
+    """Blender 5.x stores curves on layer strips; 4.x used action.fcurves."""
+    animated = obj.animation_data
+    if animated is None or animated.action is None:
+        return None
+    action = animated.action
+    layers = getattr(action, "layers", None)
+    if layers:
+        for layer in layers:
+            for strip in getattr(layer, "strips", []):
+                for bag in getattr(strip, "channelbags", []):
+                    return bag
+        return None
+    return action  # 4.x fallback: action itself exposes fcurves
+
+
+def _animation_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "keyframe":
+        path = props["data_path"]
+        frame = props["frame"]
+        if "value" in props:
+            setattr(obj, path, props["value"])
+        obj.keyframe_insert(data_path=path, frame=frame)
+        return {"keyframed": path, "frame": frame}
+    if verb == "clear":
+        obj.animation_data_clear()
+        return {"cleared": True}
+    bag = _channelbag(obj)
+    if bag is None:
+        if verb == "list":
+            return {"channels": []}
+        raise CommandError("E_NOT_FOUND", f"{target!r} has no animation data")
+    fcurves = getattr(bag, "fcurves", [])
+    if verb == "list":
+        wanted = props.get("data_path")
+        channels = []
+        for curve in fcurves:
+            if wanted and curve.data_path != wanted:
+                continue
+            channels.append({
+                "path": curve.data_path,
+                "index": curve.array_index,
+                "frames": [round(point.co[0], 3) for point in curve.keyframe_points],
+            })
+        return {"channels": channels}
+    if verb == "delete":
+        path = props["data_path"]
+        frame = float(props["frame"])
+        removed = 0
+        for curve in fcurves:
+            if curve.data_path != path:
+                continue
+            for point in list(curve.keyframe_points):
+                if abs(point.co[0] - frame) < 0.5:
+                    curve.keyframe_points.remove(point)
+                    removed += 1
+        if removed == 0:
+            raise CommandError("E_NOT_FOUND", f"no keyframe at frame {frame} for {path!r}")
+        return {"removed": removed, "path": path, "frame": frame}
+    raise CommandError("E_BAD_ARGS", f"unsupported animation verb {verb!r}")
+
+# ----------------------------------------------------------------------- node
+
+
+def _node_tree_of(target: str) -> Any:
+    material = bpy.data.materials.get(target)
+    if material is None:
+        raise CommandError("E_NOT_FOUND", f"no material named {target!r}")
+    if not material.use_nodes or material.node_tree is None:
+        raise CommandError("E_BAD_ARGS", f"material {target!r} has no node tree")
+    return material.node_tree
+
+
+def _node_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    tree = _node_tree_of(target)
+    if verb == "list":
+        return {"nodes": [{"name": node.name, "type": node.type} for node in tree.nodes]}
+    if verb == "add":
+        kind = props["type"]
+        node = tree.nodes.new(kind)
+        if "name" in props:
+            node.name = props["name"]
+        if "location" in props:
+            node.location = props["location"][:2]
+        return {"name": node.name, "type": node.type}
+    if verb == "link":
+        def _locate(name_key: str, type_key: str) -> Any:
+            node = tree.nodes.get(props.get(name_key, ""))
+            if node is not None:
+                return node
+            kind = props.get(type_key, "")
+            if kind:
+                for candidate in tree.nodes:
+                    if candidate.type == kind:
+                        return candidate
+            raise CommandError("E_NOT_FOUND",
+                               f"no node named {props.get(name_key)!r} and none of type {kind!r}")
+        from_node = _locate("from_node", "from_node_type")
+        to_node = _locate("to_node", "to_node_type")
+        from_socket = from_node.outputs.get(props["from_socket"])
+        to_socket = to_node.inputs.get(props["to_socket"])
+        if from_socket is None:
+            raise CommandError("E_BAD_ARGS", f"node {from_node.name!r} has no output {props['from_socket']!r}")
+        if to_socket is None:
+            raise CommandError("E_BAD_ARGS", f"node {to_node.name!r} has no input {props['to_socket']!r}")
+        tree.links.new(from_socket, to_socket)
+        return {"linked": [from_node.name, props["from_socket"], to_node.name, props["to_socket"]]}
+    node = tree.nodes.get(props.get("name", ""))
+    if node is None:
+        raise CommandError("E_NOT_FOUND", f"no node named {props.get('name')!r}")
+    if verb == "remove":
+        removed = node.name
+        tree.nodes.remove(node)
+        return {"removed": removed}
+    if verb == "set":
+        applied = []
+        for key, value in props.items():
+            if key == "name":
+                continue
+            socket = node.inputs.get(key)
+            if socket is not None:
+                socket.default_value = value
+                applied.append(key)
+            elif hasattr(node, key):
+                setattr(node, key, value)
+                applied.append(key)
+            else:
+                raise CommandError("E_BAD_ARGS", f"node {node.name!r} has no input or property {key!r}")
+        return {"name": node.name, "set": applied}
+    raise CommandError("E_BAD_ARGS", f"unsupported node verb {verb!r}")
+
 # ---------------------------------------------------------------------- light
 
 
@@ -552,6 +686,30 @@ DOMAINS: dict[str, dict] = {
             "remove": {"name": Str},
         },
         "apply": _constraint_apply,
+    },
+    "animation": {
+        "label": "Keyframes (insert, list, delete, clear)",
+        "verbs": {
+            "keyframe": {"data_path": Str, "frame": Float, "value": Any_},
+            "list": {"data_path": Str},
+            "delete": {"data_path": Str, "frame": Float},
+            "clear": {},
+        },
+        "apply": _animation_apply,
+    },
+    "node": {
+        "label": "Material node trees (add, link, set, remove, list)",
+        "verbs": {
+            "add": {"type": Str, "name": Str, "location": Vec3},
+            "link": {"from_node": Str, "from_socket": Str, "to_node": Str, "to_socket": Str,
+                     "from_node_type": Str, "to_node_type": Str},
+            "set": {"name": Str, "*": Any_},
+            "remove": {"name": Str},
+            "list": {},
+        },
+        "target_kind": "material",
+        "no_target_verbs": ("list",),
+        "apply": _node_apply,
     },
     "light": {
         "label": "Lights (create SUN/POINT/SPOT/AREA, set energy and color, remove)",
