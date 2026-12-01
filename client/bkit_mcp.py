@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bkit_client import Client  # noqa: E402
 
 PORT = int(__import__("os").environ.get("BKIT_PORT", "9878"))
+SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 
 TOOLS = [
     {
@@ -92,6 +93,14 @@ TOOLS = [
         },
     },
     {
+        "name": "bkit_skill",
+        "description": "List modeling skill guides, or read one by name (blockout, precision, assembly).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+        },
+    },
+    {
         "name": "bkit_exec",
         "description": "Escape hatch: run Python inside Blender. Disabled unless enabled in the add-on preferences.",
         "inputSchema": {
@@ -133,6 +142,24 @@ def handle(request: dict) -> None:
         params = request.get("params") or {}
         name = params.get("name")
         arguments = params.get("arguments") or {}
+        if name == "bkit_skill":
+            skill_name = str(arguments.get("name", "")).strip()
+            if not skill_name:
+                listing = sorted(path.stem for path in SKILLS_DIR.glob("*.md"))
+                body = "skills: " + ", ".join(listing) if listing else "no skills found"
+                failed = False
+            else:
+                path = SKILLS_DIR / f"{skill_name}.md"
+                if path.is_file():
+                    body = path.read_text(encoding="utf-8")
+                    failed = False
+                else:
+                    listing = ", ".join(sorted(p.stem for p in SKILLS_DIR.glob("*.md")))
+                    body = f"no skill named {skill_name!r}; available: {listing}"
+                    failed = True
+            _reply({"jsonrpc": "2.0", "id": request_id,
+                    "result": {"content": [{"type": "text", "text": body}], "isError": failed}})
+            return
         if name not in {tool["name"] for tool in TOOLS}:
             _error(request_id, -32602, f"unknown tool {name!r}")
             return
