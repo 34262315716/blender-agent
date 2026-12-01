@@ -29,8 +29,13 @@ def _pump() -> float:
 
 def register() -> None:
     global _server, _pump_handle
-    from bkit import commands
+    from bkit import commands, txn
 
+    for cls in txn.CLASSES:
+        try:
+            bpy.utils.register_class(cls)
+        except RuntimeError:
+            pass
     commands.register(_executor)
     prefs = bpy.context.preferences.addons.get(__package__)
     port = 9877
@@ -54,6 +59,12 @@ def unregister() -> None:
     if _server is not None:
         _server.stop()
         _server = None
+    from bkit import txn
+    for cls in reversed(txn.CLASSES):
+        try:
+            bpy.utils.unregister_class(cls)
+        except RuntimeError:
+            pass
 
 
 if __name__ == "__main__":

@@ -6,7 +6,9 @@ from typing import Any
 
 import bpy
 
-from bkit import domains
+import json
+
+from bkit import domains, txn
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -120,8 +122,35 @@ def cmd_edit(args: dict) -> dict:
     )
 
 
+def cmd_txn(args: dict) -> dict:
+    """Batch of steps; dry-run by default, one undo step when applied."""
+    steps = args.get("steps")
+    if not isinstance(steps, list) or not steps:
+        raise CommandError("E_BAD_ARGS", "steps must be a non-empty list")
+    if len(steps) > txn.MAX_STEPS:
+        raise CommandError("E_BAD_ARGS", f"at most {txn.MAX_STEPS} steps per transaction")
+    dry_run = args.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise CommandError("E_BAD_ARGS", "dry_run must be a boolean")
+    if dry_run:
+        for index, step in enumerate(steps):
+            if not isinstance(step, dict):
+                raise CommandError("E_BAD_ARGS", f"step {index} must be an object")
+            try:
+                domains.validate(step.get("target", ""), step.get("domain", ""),
+                                 step.get("verb", ""), step.get("props") or {})
+            except CommandError as exc:
+                raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
+        return {"dry_run": True, "steps": len(steps)}
+    result = bpy.ops.bkit.txn_apply(steps_json=json.dumps(steps))
+    if "FINISHED" not in result:
+        raise CommandError("E_TXN", txn.LAST_ERROR or "transaction cancelled")
+    return {"dry_run": False, "applied": len(steps)}
+
+
 def register(executor: Executor) -> None:
     executor.register("sys.ping", cmd_ping)
+    executor.register("bkit_txn", cmd_txn)
     executor.register("bkit_catalog", cmd_catalog)
     executor.register("bkit_query", cmd_query)
     executor.register("bkit_edit", cmd_edit)

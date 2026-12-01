@@ -160,7 +160,7 @@ def catalog(domain: str = "", verb: str = "") -> dict:
     return {"domain": domain, "verb": verb, "props": schema}
 
 
-def edit(target: str, domain: str, verb: str, props: dict) -> dict:
+def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dict]:
     if not isinstance(target, str) or not target:
         raise CommandError("E_BAD_ARGS", "target must be one object name")
     data = DOMAINS.get(domain)
@@ -178,6 +178,11 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
     for key, value in props.items():
         kind = schema.get(key, Any_)
         checked[key] = _coerce(value, kind, key)
-    obj = _object(target)
+    return _object(target), checked
+
+
+def edit(target: str, domain: str, verb: str, props: dict) -> dict:
+    obj, checked = validate(target, domain, verb, props)
+    data = DOMAINS[domain]
     result = data["apply"](obj, verb, checked)
     return {"target": target, "domain": domain, "verb": verb, **result}
