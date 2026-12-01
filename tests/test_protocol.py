@@ -41,8 +41,6 @@ class ProtocolTest(unittest.TestCase):
 
 class ServerTest(unittest.TestCase):
     def setUp(self):
-        from bkit import commands
-
         self.executor = Executor()
         self.executor.register("test.echo", lambda args: {"echo": args})
         self.executor.register("test.slow", lambda args: (time.sleep(0.3), {"done": True})[1])

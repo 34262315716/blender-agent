@@ -14,14 +14,19 @@ import sys
 import uuid
 from typing import Any
 
-_ADDON = __import__("pathlib").Path(__file__).resolve().parent.parent / "addon"
-if str(_ADDON) not in __import__("sys").path:
-    __import__("sys").path.insert(0, str(_ADDON))
+import importlib.util
+from pathlib import Path
 
-from bkit.protocol import recv, send  # noqa: E402
+# Load protocol.py by path: the bkit package itself imports bpy, which the
+# client does not have.
+_PROTOCOL_PATH = Path(__file__).resolve().parent.parent / "addon" / "bkit" / "protocol.py"
+_spec = importlib.util.spec_from_file_location("bkit_protocol_client", _PROTOCOL_PATH)
+_protocol = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_protocol)
+recv, send = _protocol.recv, _protocol.send
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 9877
+DEFAULT_PORT = 9878
 
 
 class Client:

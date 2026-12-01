@@ -38,7 +38,7 @@ def register() -> None:
             pass
     commands.register(_executor)
     prefs = bpy.context.preferences.addons.get(__package__)
-    port = 9877
+    port = 9878
     token = ""
     if prefs is not None:
         port = int(getattr(prefs.preferences, "port", port) or port)

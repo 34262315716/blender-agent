@@ -13,7 +13,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from bkit.executor import Executor
 from bkit.protocol import CommandError, ProtocolError, error, ok, recv, send
 
-DEFAULT_PORT = 9877
+DEFAULT_PORT = 9878
 DEFAULT_EXEC_TIMEOUT = 30.0
 
 
@@ -44,7 +44,16 @@ class Server:
             return
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((self.host, self.port))
+        last_error: OSError | None = None
+        for offset in range(10):
+            try:
+                sock.bind((self.host, self.port + offset))
+                break
+            except OSError as exc:
+                last_error = exc
+        else:
+            sock.close()
+            raise last_error or OSError("no free port")
         sock.listen(8)
         sock.settimeout(0.5)
         self._sock = sock
