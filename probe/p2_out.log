@@ -1,0 +1,611 @@
+PROBE_START
+E:\file\blender-agent\probe\p2_domains.py:103: DeprecationWarning: 'Scene.use_nodes' is expected to be removed in Blender 6.0
+  d["use_nodes_attr"] = hasattr(sc, "use_nodes")
+E:\file\blender-agent\probe\p2_domains.py:104: DeprecationWarning: 'Scene.use_nodes' is expected to be removed in Blender 6.0
+  if hasattr(sc, "use_nodes"):
+E:\file\blender-agent\probe\p2_domains.py:105: DeprecationWarning: 'Scene.use_nodes' is expected to be removed in Blender 6.0
+  sc.use_nodes = True
+E:\file\blender-agent\probe\p2_domains.py:107: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  d["compositing_node_group_attr"] = hasattr(sc, "compositing_node_group")
+E:\file\blender-agent\probe\p2_domains.py:109: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  if hasattr(sc, "compositing_node_group"):
+E:\file\blender-agent\probe\p2_domains.py:110: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  ng = sc.compositing_node_group
+E:\file\blender-agent\probe\p2_domains.py:113: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  sc.compositing_node_group = ng
+E:\file\blender-agent\probe\p2_domains.py:165: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat = bpy.data.materials.new("M"); mat.use_nodes = True
+E:\file\blender-agent\probe\p2_domains.py:170: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  w = bpy.data.worlds.new("W"); w.use_nodes = True
+00:00.657  object.modifier  | WARNING Object: "Phys", Modifier: "m", Cannot build springs
+00:00.657  object.modifier  | WARNING Object: "Phys", Modifier: "m", Cannot initialize cloth
+00:00.657  object.modifier  | WARNING Object: "Phys", Modifier: "m", Cannot build springs
+00:00.657  object.modifier  | WARNING Object: "Phys", Modifier: "m", Cannot initialize cloth
+PROBE_JSON_BEGIN
+{
+ "addons": [
+  "bl_pkg",
+  "cycles",
+  "io_anim_bvh",
+  "io_curve_svg",
+  "io_mesh_uv_layout",
+  "io_scene_fbx",
+  "io_scene_gltf2",
+  "pose_library"
+ ],
+ "engine_now": "BLENDER_EEVEE",
+ "engine_set_cycles": "CYCLES",
+ "engine_set_workbench": "BLENDER_WORKBENCH",
+ "engine_enum_after_cycles": [
+  "BLENDER_EEVEE"
+ ],
+ "renderengine_types": [
+  "HydraRenderEngine",
+  "RenderEngine"
+ ],
+ "bl_rna_checks": {
+  "Action": {
+   "slots": true,
+   "layers": true,
+   "fcurves": false,
+   "groups": false,
+   "is_action_layered": true,
+   "frame_range": true
+  },
+  "Scene": {
+   "compositing_node_group": true,
+   "node_tree": false,
+   "use_nodes": true,
+   "sequence_editor": true,
+   "eevee": true,
+   "render": true,
+   "cycles": true,
+   "view_settings": true,
+   "world": true
+  },
+  "SequenceEditor": {
+   "strips": true,
+   "sequences": false
+  },
+  "Mesh": {
+   "use_auto_smooth": false,
+   "shade_smooth": false
+  },
+  "Object": {
+   "modifiers": true,
+   "particle_systems": true,
+   "rigid_body": true,
+   "soft_body": true,
+   "field": true,
+   "animation_data": true
+  },
+  "NodesModifier": {
+   "node_group": true,
+   "bake_target": true
+  },
+  "GeometryNodeTree": {
+   "interface": true,
+   "is_modifier": true
+  },
+  "World": {
+   "node_tree": true,
+   "use_nodes": true,
+   "mist_settings": true
+  },
+  "Material": {
+   "node_tree": true,
+   "use_nodes": true,
+   "surface_render_method": true
+  },
+  "Strip": {
+   "type": true,
+   "channel": true,
+   "frame_final_start": true
+  },
+  "GreasePencil": {
+   "layers": true
+  },
+  "Curves": {
+   "splines": false,
+   "bevel_depth": false
+  }
+ },
+ "actions": {
+  "name": "AAction",
+  "props": [
+   "frame_range",
+   "is_action_layered",
+   "layers",
+   "slots"
+  ],
+  "has_slots_attr": true,
+  "has_layers_attr": true,
+  "fcurves_access": "AttributeError: 'Action' object has no attribute 'fcurves'",
+  "layers_len": 1,
+  "slots_len": 1,
+  "slot": [
+   "OBA"
+  ],
+  "drivers_api": {
+   "obj_driver_add": true,
+   "fcurve_modifiers": [
+    "as_pointer",
+    "bl_rna",
+    "bl_rna_get_subclass",
+    "bl_rna_get_subclass_py",
+    "driver_add",
+    "driver_remove",
+    "get",
+    "id_data",
+    "id_properties_clear",
+    "id_properties_ensure"
+   ]
+  },
+  "driver_created": true,
+  "driver_type": "SCRIPTED"
+ },
+ "compositor": {
+  "scene_props": [
+   "compositing_node_group",
+   "compositor_effects",
+   "use_nodes"
+  ],
+  "use_nodes_attr": true,
+  "node_tree_attr": false,
+  "compositing_node_group_attr": true,
+  "group_type": "CompositorNodeTree",
+  "added_node": "CompositorNodeGlare",
+  "node_count": 1,
+  "interface_api": [
+   "active",
+   "active_index",
+   "bl_rna",
+   "clear",
+   "copy",
+   "items_tree",
+   "move",
+   "move_to_parent",
+   "new_panel",
+   "new_socket",
+   "remove",
+   "rna_type"
+  ]
+ },
+ "vse": null,
+ "geometry_nodes": {
+  "node_group": "GNTest",
+  "nodes": [
+   "GeometryNodeMeshGrid",
+   "GeometryNodeSetPosition",
+   "GeometryNodeDistributePointsOnFaces",
+   "NodeGroupOutput"
+  ],
+  "modifier_type": "NODES",
+  "node_group_set": "GNTest",
+  "evaluated_ok": true
+ },
+ "shading": {
+  "material_nodes": [
+   "ShaderNodeBsdfPrincipled",
+   "ShaderNodeOutputMaterial"
+  ],
+  "principled_inputs": [
+   "Base Color",
+   "Metallic",
+   "Roughness",
+   "IOR",
+   "Alpha",
+   "Thin Wall",
+   "Normal",
+   "Weight",
+   "Diffuse Roughness",
+   "Subsurface Weight",
+   "Subsurface Radius",
+   "Subsurface Scale",
+   "Subsurface IOR",
+   "Subsurface Anisotropy",
+   "Specular IOR Level",
+   "Specular Tint",
+   "Anisotropic",
+   "Anisotropic Rotation",
+   "Tangent",
+   "Transmission Weight",
+   "Transmission Dispersion Scale",
+   "Transmission Dispersion Abbe Number",
+   "Coat Weight",
+   "Coat Roughness",
+   "Coat IOR",
+   "Coat Tint",
+   "Coat Normal",
+   "Sheen Weight",
+   "Sheen Roughness",
+   "Sheen Tint",
+   "Emission Color",
+   "Emission Strength",
+   "Thin Film Thickness",
+   "Thin Film IOR"
+  ],
+  "texture_type": "CLOUDS",
+  "world_nodes": [
+   "ShaderNodeBackground",
+   "ShaderNodeOutputWorld"
+  ],
+  "material_props_sample": [
+   "blend_method",
+   "displacement_method",
+   "surface_render_method",
+   "use_backface_culling",
+   "use_nodes"
+  ],
+  "world_props_sample": [
+   "color",
+   "node_tree",
+   "use_nodes"
+  ]
+ },
+ "light_camera": {
+  "light_props": [
+   "energy",
+   "shape",
+   "size",
+   "temperature",
+   "use_shadow"
+  ],
+  "camera_props": [
+   "dof",
+   "lens",
+   "sensor_width",
+   "shift_x",
+   "type"
+  ],
+  "dof_props": [
+   "aperture_blades",
+   "aperture_fstop",
+   "aperture_ratio",
+   "aperture_rotation",
+   "focus_distance",
+   "focus_object",
+   "focus_subtarget",
+   "rna_type",
+   "use_dof"
+  ]
+ },
+ "rigidbody_world_add": {
+  "ok": true,
+  "ms": 0.4,
+  "value": true
+ },
+ "mod_CLOTH": {
+  "ok": true,
+  "ms": 0.0,
+  "value": "CLOTH"
+ },
+ "mod_FLUID": {
+  "ok": true,
+  "ms": 0.0,
+  "value": "FLUID"
+ },
+ "mod_SOFT_BODY": {
+  "ok": true,
+  "ms": 0.0,
+  "value": "SOFT_BODY"
+ },
+ "mod_COLLISION": {
+  "ok": true,
+  "ms": 0.0,
+  "value": "COLLISION"
+ },
+ "particle_system": {
+  "ok": true,
+  "ms": 0.0,
+  "value": 1
+ },
+ "effector": {
+  "ok": true,
+  "ms": 1.8,
+  "value": "EMPTY"
+ },
+ "physics": {
+  "rigidbody_op": true,
+  "particle": 1,
+  "particles_domain": true,
+  "field_types": [
+   "NONE",
+   "BOID",
+   "CHARGE",
+   "GUIDE",
+   "DRAG",
+   "FLUID_FLOW",
+   "FORCE",
+   "HARMONIC",
+   "LENNARDJ",
+   "MAGNET",
+   "TEXTURE",
+   "TURBULENCE",
+   "VORTEX",
+   "WIND"
+  ],
+  "fluid_ops": [
+   "bake_all",
+   "bake_data",
+   "bake_guides",
+   "bake_mesh",
+   "bake_noise",
+   "bake_particles",
+   "free_all",
+   "free_data",
+   "free_guides",
+   "free_mesh",
+   "free_noise",
+   "free_particles",
+   "pause_bake",
+   "preset_add"
+  ],
+  "bake_api": {
+   "Object": [],
+   "PointCache": []
+  },
+  "effector": "EMPTY"
+ },
+ "rig": {
+  "edit_bones": 0,
+  "bones": 2,
+  "pose_bones": 2,
+  "constraint": 1,
+  "action": "Act"
+ },
+ "datatypes": null,
+ "io_ops": {
+  "import_scene": [
+   "fbx",
+   "gltf"
+  ],
+  "export_scene": [
+   "fbx",
+   "gltf"
+  ],
+  "import_anim": [
+   "bvh"
+  ],
+  "export_anim": [
+   "bvh"
+  ],
+  "import_curve": [
+   "svg"
+  ],
+  "wm": [
+   "alembic_export",
+   "alembic_import",
+   "append",
+   "batch_rename",
+   "blend_strings_utf8_validate",
+   "call_asset_shelf_popover",
+   "call_menu",
+   "call_menu_pie",
+   "call_panel",
+   "clear_recent_files",
+   "clear_recent_projects",
+   "collection_export_all",
+   "console_toggle",
+   "context_collection_boolean_set",
+   "context_cycle_array",
+   "context_cycle_enum",
+   "context_cycle_int",
+   "context_menu_enum",
+   "context_modal_mouse",
+   "context_pie_enum",
+   "context_scale_float",
+   "context_scale_int",
+   "context_set_boolean",
+   "context_set_enum",
+   "context_set_float",
+   "context_set_id",
+   "context_set_int",
+   "context_set_string",
+   "context_set_value",
+   "context_toggle",
+   "context_toggle_enum",
+   "debug_menu",
+   "doc_view",
+   "doc_view_manual",
+   "doc_view_manual_ui_context",
+   "drop_blend_file",
+   "drop_import_file",
+   "fbx_import",
+   "grease_pencil_export_pdf",
+   "grease_pencil_export_svg",
+   "grease_pencil_import_svg",
+   "id_linked_relocate",
+   "interface_theme_preset_add",
+   "interface_theme_preset_remove",
+   "interface_theme_preset_save",
+   "keyconfig_preset_add",
+   "keyconfig_preset_remove",
+   "lib_reload",
+   "lib_relocate",
+   "link",
+   "memory_statistics",
+   "obj_export",
+   "obj_import",
+   "open_mainfile",
+   "operator_cheat_sheet",
+   "operator_defaults",
+   "operator_pie_enum",
+   "operator_preset_add",
+   "operator_presets_cleanup",
+   "otio_export",
+   "otio_import",
+   "owner_disable",
+   "owner_enable",
+   "path_open",
+   "ply_export",
+   "ply_import",
+   "previews_batch_clear",
+   "previews_batch_generate",
+   "previews_clear",
+   "previews_ensure",
+   "properties_add",
+   "properties_context_change",
+   "properties_edit",
+   "properties_edit_value",
+   "properties_remove",
+   "quit_blender",
+   "radial_control",
+   "read_factory_settings",
+   "read_factory_userpref",
+   "read_history",
+   "read_homefile",
+   "read_userpref",
+   "recover_auto_save",
+   "recover_last_session",
+   "redraw_timer",
+   "revert_mainfile",
+   "save_as_mainfile",
+   "save_auto_save",
+   "save_homefile",
+   "save_mainfile",
+   "save_userpref",
+   "search_menu",
+   "search_operator",
+   "search_single_menu",
+   "set_stereo_3d",
+   "set_working_color_space",
+   "splash",
+   "splash_about",
+   "spz_import",
+   "stl_export",
+   "stl_import",
+   "sysinfo",
+   "tool_set_by_brush_type",
+   "tool_set_by_id",
+   "tool_set_by_id_hold",
+   "tool_set_by_index",
+   "toolbar",
+   "toolbar_fallback_pie",
+   "toolbar_prompt",
+   "url_open",
+   "url_open_preset",
+   "usd_export",
+   "usd_import",
+   "window_close",
+   "window_fullscreen_toggle",
+   "window_new",
+   "window_new_main",
+   "xr_navigation_fly",
+   "xr_navigation_grab",
+   "xr_navigation_reset",
+   "xr_navigation_swap_hands",
+   "xr_navigation_teleport",
+   "xr_session_toggle"
+  ],
+  "file": [
+   "autopack_toggle",
+   "bookmark_add",
+   "bookmark_cleanup",
+   "bookmark_delete",
+   "bookmark_move",
+   "cancel",
+   "delete",
+   "directory_new",
+   "edit_directory_path",
+   "execute",
+   "external_operation",
+   "filenum",
+   "filepath_drop",
+   "find_missing_files",
+   "hidedot",
+   "highlight",
+   "make_paths_absolute",
+   "make_paths_relative",
+   "mouse_execute",
+   "next",
+   "pack_all",
+   "pack_libraries",
+   "parent",
+   "previous",
+   "refresh",
+   "rename",
+   "report_missing_files",
+   "reset_recent",
+   "select",
+   "select_all",
+   "select_bookmark",
+   "select_box",
+   "select_walk",
+   "smoothscroll",
+   "sort_column_ui_context",
+   "start_filter",
+   "unpack_all",
+   "unpack_item",
+   "unpack_libraries",
+   "view_selected"
+  ]
+ },
+ "undo": {
+  "global_undo": true,
+  "undo_ops": [
+   "flush_edits",
+   "lib_id_fake_user_toggle",
+   "lib_id_generate_preview",
+   "lib_id_generate_preview_from_object",
+   "lib_id_load_custom_preview",
+   "lib_id_override_editable_toggle",
+   "lib_id_remove_preview",
+   "lib_id_unlink",
+   "redo",
+   "undo",
+   "undo_history",
+   "undo_push",
+   "undo_redo"
+  ],
+  "undo_call": "RuntimeError: Operator bpy.ops.ed.undo.poll() Undo disabled at startup in background-mode (call `ed.undo_push()` to explicitly initialize the undo-system)",
+  "location_after_undo": [
+   5.0,
+   5.0,
+   5.0
+  ],
+  "redo_call": "RuntimeError: Operator bpy.ops.ed.redo.poll() Undo disabled at startup in background-mode (call `ed.undo_push()` to explicitly initialize the undo-system)"
+ },
+ "context": {
+  "poll_modifier_apply": false,
+  "poll_transform_apply": true,
+  "poll_mode_set_edit": true,
+  "poll_view3d": false,
+  "poll_wm_window_new": false,
+  "override_mode_set": "TypeError: Converting py args to operator properties: enum \"EDIT\" not found in ('OBJECT')",
+  "select_all": "ok"
+ }
+}
+PROBE_JSON_END
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Windows fatal exception: access violation
+
+Thread 0x0000bf54 (most recent call first):
+  <no Python frame>
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Can't create particles with the current modifier stack, disable destructive modifiers
+
+Blender quit

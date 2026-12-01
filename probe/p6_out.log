@@ -1,0 +1,28 @@
+00:01.578  render           | Saved: 'E:\file\blender-agent\probe\out\blocking.png'
+PROBE_JSON_BEGIN
+{
+ "main_thread": "MainThread",
+ "thread_finished": true,
+ "thread_result": {
+  "data_read": 1,
+  "data_write": "ok",
+  "op_call": "{'FINISHED'}",
+  "view_layer_update": "ok"
+ },
+ "objects_after": [
+  "Cube",
+  "Cube.001",
+  "T"
+ ],
+ "render_blocking": {
+  "seconds": 0.78,
+  "sampler_ticks": 76,
+  "ticks_per_sec": 97.2,
+  "error": null,
+  "note": "Python sampler thread keeps ticking while main thread is inside render; the call is synchronous"
+ }
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit

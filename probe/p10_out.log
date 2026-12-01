@@ -1,0 +1,137 @@
+PROBE_JSON_BEGIN
+{
+ "mode_enum": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "OBJECT",
+   "EDIT",
+   "POSE",
+   "SCULPT",
+   "VERTEX_PAINT",
+   "WEIGHT_PAINT",
+   "TEXTURE_PAINT",
+   "PARTICLE_EDIT",
+   "EDIT_GPENCIL",
+   "SCULPT_GREASE_PENCIL",
+   "PAINT_GREASE_PENCIL",
+   "WEIGHT_GREASE_PENCIL",
+   "VERTEX_GREASE_PENCIL",
+   "SCULPT_CURVES"
+  ]
+ },
+ "enter_sculpt": {
+  "ok": true,
+  "ms": 31.3,
+  "value": "SCULPT"
+ },
+ "sculpt_poll": {
+  "ok": false,
+  "ms": 0.0,
+  "error": "AttributeError: Polling operator \"bpy.ops.sculpt.paint_stroke\" error, could not be found"
+ },
+ "sculpt_stroke": {
+  "ok": false,
+  "ms": 0.0,
+  "error": "RuntimeError: Operator bpy.ops.sculpt.brush_stroke.poll() failed, context is incorrect"
+ },
+ "exit_sculpt": {
+  "ok": true,
+  "ms": 0.2,
+  "value": "OBJECT"
+ },
+ "mode_enum_all": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "OBJECT",
+   "EDIT",
+   "POSE",
+   "SCULPT",
+   "VERTEX_PAINT",
+   "WEIGHT_PAINT",
+   "TEXTURE_PAINT",
+   "PARTICLE_EDIT",
+   "EDIT_GPENCIL",
+   "SCULPT_GREASE_PENCIL",
+   "PAINT_GREASE_PENCIL",
+   "WEIGHT_GREASE_PENCIL",
+   "VERTEX_GREASE_PENCIL",
+   "SCULPT_CURVES"
+  ]
+ },
+ "handlers_count": {
+  "ok": true,
+  "ms": 0.0,
+  "value": 39
+ },
+ "gp_ops_poll_obj": {
+  "ok": false,
+  "ms": 0.0,
+  "error": "AttributeError: Polling operator \"bpy.ops.grease_pencil.frame_add\" error, could not be found"
+ },
+ "gp_data": {
+  "ok": true,
+  "ms": 0.0,
+  "value": {
+   "layers": 0,
+   "layer_props": []
+  }
+ },
+ "eevee_props": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "rna_type",
+   "gi_diffuse_bounces",
+   "gi_cubemap_resolution",
+   "gi_visibility_resolution",
+   "gi_glossy_clamp",
+   "gi_irradiance_pool_size",
+   "taa_samples",
+   "taa_render_samples",
+   "use_taa_reprojection",
+   "ray_tracing_method",
+   "use_shadow_jitter_viewport",
+   "time_limit",
+   "clamp_surface_direct",
+   "clamp_surface_indirect",
+   "clamp_volume_direct",
+   "clamp_volume_indirect",
+   "direct_light_intensity",
+   "indirect_light_intensity",
+   "volumetric_start",
+   "volumetric_end"
+  ]
+ },
+ "cycles_props": {
+  "ok": false,
+  "ms": 0.0,
+  "error": "AttributeError: 'module' object has no attribute 'CyclesRenderSettings'"
+ },
+ "view_layer_props": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "name",
+   "layer_collection",
+   "objects",
+   "use"
+  ]
+ },
+ "collection_props": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "objects",
+   "children",
+   "hide_viewport",
+   "hide_render",
+   "color_tag"
+  ]
+ }
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit

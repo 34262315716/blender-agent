@@ -1,0 +1,276 @@
+PROBE_JSON_BEGIN
+{
+ "poll_object_mode": {
+  "mesh": {
+   "total": 171,
+   "pass": 18,
+   "names": [
+    "customdata_custom_splitnormals_add",
+    "customdata_custom_splitnormals_clear",
+    "customdata_skin_add",
+    "primitive_circle_add",
+    "primitive_cone_add",
+    "primitive_cube_add",
+    "primitive_cylinder_add",
+    "primitive_grid_add",
+    "primitive_ico_sphere_add",
+    "primitive_monkey_add",
+    "primitive_plane_add",
+    "primitive_quad_sphere_add",
+    "primitive_torus_add",
+    "primitive_uv_sphere_add",
+    "reorder_vertices_spatial",
+    "separate",
+    "uv_texture_add",
+    "uv_texture_remove"
+   ]
+  },
+  "armature": {
+   "total": 49,
+   "pass": 0,
+   "names": []
+  },
+  "pose": {
+   "total": 51,
+   "pass": 5,
+   "names": [
+    "blend_to_neighbor",
+    "blend_with_rest",
+    "breakdown",
+    "push",
+    "relax"
+   ]
+  },
+  "uv": {
+   "total": 55,
+   "pass": 2,
+   "names": [
+    "export_layout",
+    "lightmap_pack"
+   ]
+  },
+  "node": {
+   "total": 189,
+   "pass": 8,
+   "names": [
+    "duplicate_compositing_modifier_node_group",
+    "duplicate_compositing_node_group",
+    "new_compositing_node_group",
+    "new_compositor_sequencer_node_group",
+    "new_geometry_node_group_assign",
+    "new_geometry_nodes_modifier",
+    "new_node_tree",
+    "node_color_preset_add"
+   ]
+  },
+  "sequencer": {
+   "total": 116,
+   "pass": 1,
+   "names": [
+    "text_strip_style_preset_add"
+   ]
+  },
+  "sculpt": {
+   "total": 39,
+   "pass": 1,
+   "names": [
+    "sculptmode_toggle"
+   ]
+  }
+ },
+ "mode_now": "EDIT_MESH",
+ "poll_edit_mesh": {
+  "mesh": {
+   "total": 171,
+   "pass": 145,
+   "names": [
+    "average_normals",
+    "beautify_fill",
+    "bevel",
+    "bisect",
+    "blend_from_shape",
+    "bridge_edge_loops",
+    "circularize",
+    "colors_reverse",
+    "colors_rotate",
+    "convex_hull",
+    "curve_edge_loops_between_selected",
+    "customdata_custom_splitnormals_add",
+    "customdata_custom_splitnormals_clear",
+    "customdata_skin_add",
+    "decimate",
+    "delete",
+    "delete_edgeloop",
+    "delete_loose",
+    "dissolve_degenerate",
+    "dissolve_edges",
+    "dissolve_faces",
+    "dissolve_limited",
+    "dissolve_mode",
+    "dissolve_verts",
+    "duplicate",
+    "duplicate_move",
+    "edge_collapse",
+    "edge_face_add",
+    "edge_rotate",
+    "edge_split"
+   ]
+  },
+  "uv": {
+   "total": 55,
+   "pass": 40,
+   "names": [
+    "align",
+    "align_rotation",
+    "arrange_islands",
+    "average_islands_scale",
+    "copy",
+    "copy_mirrored_faces",
+    "cube_project",
+    "cylinder_project",
+    "export_layout",
+    "follow_active_quads",
+    "hide",
+    "lightmap_pack",
+    "mark_seam",
+    "minimize_stretch",
+    "pack_islands",
+    "paste",
+    "pin",
+    "randomize_uv_transform",
+    "remove_doubles",
+    "reset",
+    "reveal",
+    "rip",
+    "rip_move",
+    "seams_from_islands",
+    "select",
+    "select_all",
+    "select_by_winding",
+    "select_edge_ring",
+    "select_linked",
+    "select_linked_pick"
+   ]
+  }
+ },
+ "poll_edit_armature": {
+  "total": 49,
+  "pass": 42,
+  "names": [
+   "align",
+   "assign_to_collection",
+   "autoside_names",
+   "bone_primitive_add",
+   "calculate_roll",
+   "click_extrude",
+   "collection_add",
+   "collection_assign",
+   "collection_create_and_assign",
+   "collection_show_all",
+   "collection_unassign",
+   "collection_unassign_named",
+   "copy_bone_color_to_selected",
+   "delete",
+   "dissolve",
+   "duplicate",
+   "duplicate_move",
+   "duplicate_rename",
+   "extrude",
+   "extrude_forked",
+   "extrude_move",
+   "fill",
+   "flip_names",
+   "hide",
+   "move_to_collection",
+   "parent_clear",
+   "parent_set",
+   "reveal",
+   "roll_clear",
+   "select_all"
+  ]
+ },
+ "poll_pose_mode": {
+  "total": 51,
+  "pass": 43,
+  "names": [
+   "armature_apply",
+   "autoside_names",
+   "blend_to_neighbor",
+   "blend_with_rest",
+   "breakdown",
+   "constraint_add",
+   "constraint_add_with_targets",
+   "constraints_clear",
+   "constraints_copy",
+   "copy",
+   "flip_names",
+   "hide",
+   "ik_add",
+   "ik_clear",
+   "loc_clear",
+   "paste",
+   "paths_calculate",
+   "paths_clear",
+   "paths_range_update",
+   "propagate",
+   "push",
+   "quaternions_flip",
+   "relax",
+   "reveal",
+   "rot_clear",
+   "rotation_mode_set",
+   "scale_clear",
+   "select_all",
+   "select_constraint_target",
+   "select_grouped"
+  ]
+ },
+ "vse": {
+  "editor": true,
+  "props": [
+   "strips"
+  ],
+  "coll_type": "bpy_prop_collection",
+  "color": {
+   "ok": false,
+   "err": "TypeError: StripsTopLevel.new_effect(): was called with invalid keyword argument(s) (frame_end), expected (name, type, channel, frame_start, length, input1, input2)"
+  },
+  "color2": {
+   "ok": false,
+   "err": "RuntimeError: Error: Invalid length\n"
+  }
+ },
+ "datatypes": null,
+ "action_layers": {
+  "layer": "Layer",
+  "strip_count": 1,
+  "strip_props": [
+   "type",
+   "channelbags"
+  ],
+  "has_channelbag": true,
+  "channelbag": true,
+  "fcurves": 3,
+  "fcurves_attr_on_action": false
+ },
+ "undo": {
+  "undo_push": "ok",
+  "undo": "RuntimeError: Operator bpy.ops.ed.undo.poll() failed, context is incorrect",
+  "redo": "RuntimeError: Operator bpy.ops.ed.redo.poll() failed, context is incorrect",
+  "undo_history_ops": true
+ },
+ "timers": {
+  "registered": true,
+  "redraw_timer": "RuntimeError: Operator bpy.ops.wm.redraw_timer.poll() failed, context is incorrect",
+  "elapsed": 0.0,
+  "fired": 0
+ },
+ "modal": {
+  "transform_invoke": "{'FINISHED'}"
+ },
+ "modifier_apply": null
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit

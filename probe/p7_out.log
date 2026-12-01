@@ -1,0 +1,25 @@
+00:01.516  render           | Saved: 'E:\file\blender-agent\probe\out\p7.png'
+PROBE_JSON_BEGIN
+{
+ "started": true,
+ "job_running_before": false,
+ "thread": {
+  "job_running_mid": false,
+  "op_mid": "{'FINISHED'}",
+  "data_mid": "ok"
+ },
+ "render": "ok",
+ "render_s": 0.8,
+ "names_after": [
+  "Area",
+  "Camera",
+  "Cube",
+  "Cube.001",
+  "MidThread"
+ ],
+ "job_running_after": false
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit

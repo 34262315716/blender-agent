@@ -1,0 +1,159 @@
+00:01.484  render           | Saved: 'E:\file\blender-agent\probe\out\blender_eevee.png'
+00:01.547  render           | Saved: 'E:\file\blender-agent\probe\out\blender_workbench.png'
+00:01.593  render           | Saved: 'E:\file\blender-agent\probe\out\cycles.png'
+00:02.265  blend            | Read blend: "E:\file\blender-agent\probe\out\probe.blend"
+Info: Saved as "probe.blend"
+INFO Draco is available, use library at E:\program\BLENDER\blender.shared\bf_intern_draco_bridge.dll
+INFO MeshOptimizer is available, use library at E:\program\BLENDER\blender.shared\bf_intern_meshopt_bridge.dll
+14:30:09 | INFO: Starting glTF 2.0 export
+14:30:09 | INFO: Extracting primitive: Cube
+14:30:09 | INFO: Primitives created: 1
+14:30:09 | INFO: Finished glTF 2.0 export in 0.017180919647216797 s
+
+Info: File exported successfully
+Info: File exported successfully
+
+FBX export starting... 'E:/file/blender-agent/probe/out\\cube.fbx'
+export finished in 0.0087 sec.
+PROBE_JSON_BEGIN
+{
+ "render_eevee": {
+  "ok": true,
+  "ms": 781.8,
+  "value": {
+   "engine": "BLENDER_EEVEE",
+   "seconds": 0.78,
+   "exists": true,
+   "bytes": 2735
+  }
+ },
+ "render_workbench": {
+  "ok": true,
+  "ms": 48.5,
+  "value": {
+   "engine": "BLENDER_WORKBENCH",
+   "seconds": 0.05,
+   "exists": true,
+   "bytes": 2538
+  }
+ },
+ "render_cycles": {
+  "ok": true,
+  "ms": 58.4,
+  "value": {
+   "engine": "CYCLES",
+   "seconds": 0.06,
+   "exists": true,
+   "bytes": 3114
+  }
+ },
+ "save_open": {
+  "ok": true,
+  "ms": 1077.4,
+  "value": {
+   "dirty_before": false,
+   "save_s": 0.673,
+   "exists": true,
+   "size_mb": 0.08,
+   "dirty_after": false,
+   "filepath": "E:\\file\\blender-agent\\probe\\out\\probe.blend",
+   "open_s": 0.404,
+   "objects_after": 3
+  }
+ },
+ "vse": {
+  "ok": false,
+  "ms": 0.1,
+  "error": "AttributeError: 'ColorStrip' object has no attribute 'bl_idname'",
+  "tb": [
+   "  File \"E:\\file\\blender-agent\\probe\\p5_render_io.py\", line 60, in vse",
+   "    d={\"ok\":True,\"id\":s.bl_idname,\"type\":s.type,\"len\":len(se.strips)}",
+   "                      ^^^^^^^^^^^",
+   "AttributeError: 'ColorStrip' object has no attribute 'bl_idname'"
+  ]
+ },
+ "datatypes": {
+  "ok": true,
+  "ms": 0.4,
+  "value": {
+   "curve_dims": [
+    "2D",
+    "3D"
+   ],
+   "spline_type": "BEZIER",
+   "spline_types": [
+    "POLY",
+    "BEZIER",
+    "NURBS"
+   ],
+   "font": "ERR AttributeError: 'TextCurve' object has no attribute 'type'",
+   "metaball": "ERR AttributeError: 'MetaBall' object has no attribute 'type'",
+   "volume": "ERR AttributeError: 'Volume' object has no attribute 'type'",
+   "pointcloud": "POINTS",
+   "gp_new": "GP",
+   "gp_layers": 0,
+   "hair_curves": "HC"
+  }
+ },
+ "modifier_apply": {
+  "ok": true,
+  "ms": 0.9,
+  "value": {
+   "result": "{'FINISHED'}",
+   "mods": 0,
+   "polys": 26
+  }
+ },
+ "smooth_ops": {
+  "ok": true,
+  "ms": 55.1,
+  "value": {
+   "shade_smooth": "ok",
+   "shade_auto_smooth": "ok",
+   "shade_flat": "ok"
+  }
+ },
+ "job_types_doc": ".. function:: is_job_running(job_type)\n\n   Check whether a job of the given type is running.\n\n   :param job_type: job type in :ref:`rna_enum_wm_job_type_items`.\n   :type job_type: str\n   :return: Whether a job of the given type is currently running.\n   :rtype: bool\n",
+ "animation": {
+  "ok": true,
+  "ms": 0.2,
+  "value": {
+   "fcurves": 6,
+   "nla_tracks": 1,
+   "strip": true,
+   "kp_count": 1,
+   "fc_props": [
+    "data_path",
+    "array_index",
+    "keyframe_points",
+    "modifiers"
+   ]
+  }
+ },
+ "constraints": {
+  "ok": true,
+  "ms": 0.1,
+  "value": {
+   "count": 1,
+   "type": "TRACK_TO",
+   "target": null
+  }
+ },
+ "io": {
+  "ok": true,
+  "ms": 333.7,
+  "value": {
+   "gltf_export": 4908,
+   "obj_export": 2989,
+   "stl_export": 2284,
+   "fbx_export": 24268
+  }
+ }
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+Writing to E:/file/blender-agent/probe/out\cube.obj
+OBJ export of 'cube.obj' took 1.77 ms
+Timer 'STL Export' took 1.81 ms
+
+Blender quit

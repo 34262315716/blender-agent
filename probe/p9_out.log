@@ -1,0 +1,16 @@
+PROBE_JSON_BEGIN
+{
+ "started": true,
+ "loopcut_poll": true,
+ "loopcut_invoke": "{'CANCELLED'}",
+ "loopcut_s": 0.0,
+ "mode_after": "EDIT_MESH",
+ "join": "{'FINISHED'}",
+ "modifier_apply": "{'FINISHED'}",
+ "mods_after": 0,
+ "append": "{'FINISHED'}"
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit

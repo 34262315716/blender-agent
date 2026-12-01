@@ -1,0 +1,89 @@
+"""Registered commands. Only these touch bpy."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import bpy
+
+from bkit.executor import Executor
+from bkit.protocol import CommandError
+
+VERSION = "0.1.0"
+
+
+def _object(name: str) -> Any:
+    obj = bpy.data.objects.get(name)
+    if obj is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+    return obj
+
+
+def cmd_ping(args: dict) -> dict:
+    return {"pong": True, "version": VERSION, "blender": bpy.app.version_string}
+
+
+def cmd_scene_list(args: dict) -> dict:
+    limit = args.get("limit", 200)
+    if not isinstance(limit, int) or limit <= 0:
+        raise CommandError("E_BAD_ARGS", "limit must be a positive integer")
+    objects = []
+    for obj in bpy.context.scene.objects[:limit]:
+        objects.append({
+            "name": obj.name,
+            "type": obj.type,
+            "location": list(obj.location),
+            "dimensions": list(obj.dimensions),
+            "visible": not obj.hide_get(),
+        })
+    return {"scene": bpy.context.scene.name, "count": len(bpy.context.scene.objects), "objects": objects}
+
+
+def cmd_object_get(args: dict) -> dict:
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        raise CommandError("E_BAD_ARGS", "name is required")
+    obj = _object(name)
+    return {
+        "name": obj.name,
+        "type": obj.type,
+        "location": list(obj.location),
+        "rotation_euler": list(obj.rotation_euler),
+        "scale": list(obj.scale),
+        "dimensions": list(obj.dimensions),
+        "parent": obj.parent.name if obj.parent else None,
+        "modifiers": [m.name for m in obj.modifiers],
+    }
+
+
+def cmd_object_set(args: dict) -> dict:
+    name = args.get("name")
+    if not isinstance(name, str) or not name:
+        raise CommandError("E_BAD_ARGS", "name is required")
+    obj = _object(name)
+    before = {"location": list(obj.location), "scale": list(obj.scale), "rotation_euler": list(obj.rotation_euler)}
+    changed = []
+    for key in ("location", "scale", "rotation_euler"):
+        if key not in args:
+            continue
+        value = args[key]
+        if not isinstance(value, (list, tuple)) or len(value) != 3:
+            raise CommandError("E_BAD_ARGS", f"{key} must be three numbers")
+        setattr(obj, key, [float(v) for v in value])
+        changed.append(key)
+    if not changed:
+        raise CommandError("E_BAD_ARGS", "nothing to set: pass location, scale or rotation_euler")
+    bpy.context.view_layer.update()
+    return {
+        "name": obj.name,
+        "changed": changed,
+        "before": before,
+        "after": {"location": list(obj.location), "scale": list(obj.scale), "rotation_euler": list(obj.rotation_euler)},
+    }
+
+
+def register(executor: Executor) -> None:
+    executor.register("sys.ping", cmd_ping)
+    executor.register("scene.list", cmd_scene_list)
+    executor.register("object.get", cmd_object_get)
+    executor.register("object.set", cmd_object_set)

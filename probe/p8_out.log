@@ -1,0 +1,271 @@
+E:\file\blender-agent\probe\p8_gaps.py:44: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  sc.compositing_node_group=ng
+E:\file\blender-agent\probe\p8_gaps.py:45: DeprecationWarning: 'Scene.use_nodes' is expected to be removed in Blender 6.0
+  sc.use_nodes=True
+00:00.843  render           | Saved: 'E:\file\blender-agent\probe\out\comp.png'
+Warning: No mesh data to join
+Error: '': nothing indicated
+PROBE_JSON_BEGIN
+{
+ "object_types": {
+  "ok": true,
+  "ms": 0.0,
+  "value": [
+   "MESH",
+   "CURVE",
+   "SURFACE",
+   "META",
+   "FONT",
+   "CURVES",
+   "POINTCLOUD",
+   "VOLUME",
+   "GREASEPENCIL",
+   "ARMATURE",
+   "LATTICE",
+   "EMPTY",
+   "LIGHT",
+   "LIGHT_PROBE",
+   "CAMERA",
+   "SPEAKER"
+  ]
+ },
+ "vse": {
+  "ok": true,
+  "ms": 0.2,
+  "value": {
+   "strip_collection": "bpy_prop_collection",
+   "count_before": 0,
+   "created": {
+    "COLOR": "COLOR",
+    "TEXT": "TEXT",
+    "ADJUSTMENT": "ADJUSTMENT",
+    "GAUSSIAN_BLUR": "ERR RuntimeError: Error: Effect takes 1 input strip\n",
+    "WIPE": "ERR RuntimeError: Error: Effect takes 2 input strips\n",
+    "SCENE": "ERR TypeError: StripsTopLevel.new_effect(): error with keyword argument \"type\" -  enum \"SCENE\" not found in ('CROSS', 'ADD', 'SUBTRACT', 'ALPHA_OVER', 'ALPHA_UNDER', 'GAMMA_CROSS', 'COMPOSITOR', 'MULTIPLY', 'WIPE', 'GLOW', 'COLOR', 'SPEED', 'MULTICAM', 'ADJUSTMENT', 'GAUSSIAN_BLUR', 'TEXT', 'COLORMIX')"
+   },
+   "count_after": 3,
+   "strip_attrs": [
+    "type",
+    "frame_start",
+    "frame_final_start",
+    "frame_final_end",
+    "channel",
+    "blend_type"
+   ]
+  }
+ },
+ "compositor": {
+  "ok": true,
+  "ms": 134.3,
+  "value": {
+   "group": "CompProbe",
+   "nodes": [
+    "CompositorNodeRLayers",
+    "NodeGroupOutput"
+   ],
+   "exists": true
+  }
+ },
+ "gn_bake": {
+  "ok": true,
+  "ms": 0.6,
+  "value": {
+   "object_bake_ops": [
+    "bake",
+    "bake_image",
+    "drop_geometry_nodes",
+    "geometry_node_bake_delete_single",
+    "geometry_node_bake_pack_single",
+    "geometry_node_bake_single",
+    "geometry_node_bake_unpack_single",
+    "geometry_node_tree_copy_assign",
+    "geometry_nodes_input_attribute_toggle",
+    "geometry_nodes_move_to_nodes",
+    "lightprobe_cache_bake",
+    "lineart_bake_strokes",
+    "ocean_bake",
+    "simulation_nodes_cache_bake",
+    "simulation_nodes_cache_calculate_to_frame",
+    "simulation_nodes_cache_delete",
+    "visual_geometry_to_objects"
+   ],
+   "nodesmod_props": [
+    "show_viewport",
+    "show_render",
+    "node_group",
+    "bake_directory",
+    "bake_target",
+    "bakes",
+    "open_bake_panel",
+    "open_bake_data_blocks_panel"
+   ],
+   "gn_tree_props": [
+    "interface",
+    "is_modifier"
+   ]
+  }
+ },
+ "drivers": {
+  "ok": true,
+  "ms": 0.1,
+  "value": {
+   "type": "SCRIPTED",
+   "expr": "sin(frame*0.1)*2",
+   "is_simple": true
+  }
+ },
+ "append": {
+  "ok": true,
+  "ms": 3.9,
+  "value": {
+   "available": "n/a",
+   "loaded": [
+    "Cube.001"
+   ],
+   "objects_before": 2,
+   "objects_after": 3
+  }
+ },
+ "text_gp": {
+  "ok": true,
+  "ms": 0.4,
+  "value": {
+   "text_body": "Hello",
+   "text_props": [
+    "extrude",
+    "bevel_depth",
+    "align_x",
+    "size",
+    "body",
+    "font"
+   ],
+   "gp_domain": true,
+   "gp_layers_after": 0,
+   "gp_layer": true,
+   "gp_layer_props": [
+    "name",
+    "frames",
+    "opacity"
+   ]
+  }
+ },
+ "smoke": {
+  "ok": true,
+  "ms": 75.7,
+  "value": {
+   "transform_apply": {
+    "ok": true,
+    "ms": 0.7,
+    "ret": "{'FINISHED'}"
+   },
+   "duplicate": {
+    "ok": true,
+    "ms": 0.4,
+    "ret": "{'FINISHED'}"
+   },
+   "join": {
+    "ok": true,
+    "ms": 0.1,
+    "ret": "{'CANCELLED'}"
+   },
+   "origin_set": {
+    "ok": true,
+    "ms": 0.2,
+    "ret": "{'FINISHED'}"
+   },
+   "shade_auto_smooth": {
+    "ok": true,
+    "ms": 60.2,
+    "ret": "{'FINISHED'}"
+   },
+   "mode_edit": {
+    "ok": true,
+    "ms": 0.5,
+    "ret": "{'FINISHED'}"
+   },
+   "mesh_subdivide": {
+    "ok": true,
+    "ms": 0.5,
+    "ret": "{'FINISHED'}"
+   },
+   "mesh_bevel": {
+    "ok": true,
+    "ms": 1.4,
+    "ret": "{'FINISHED'}"
+   },
+   "mesh_select_all": {
+    "ok": true,
+    "ms": 0.1,
+    "ret": "{'FINISHED'}"
+   },
+   "uv_smart_project": {
+    "ok": true,
+    "ms": 0.6,
+    "ret": "{'FINISHED'}"
+   },
+   "mode_object": {
+    "ok": true,
+    "ms": 0.3,
+    "ret": "{'FINISHED'}"
+   },
+   "modifier_add_data": {
+    "ok": true,
+    "ms": 0.1,
+    "ret": "1"
+   },
+   "modifier_apply": {
+    "ok": true,
+    "ms": 0.4,
+    "ret": "{'CANCELLED'}"
+   },
+   "convert": {
+    "ok": true,
+    "ms": 0.8,
+    "ret": "{'FINISHED'}"
+   },
+   "rigidbody_world": {
+    "ok": true,
+    "ms": 0.2,
+    "ret": "{'FINISHED'}"
+   },
+   "rigidbody_object_add": {
+    "ok": true,
+    "ms": 0.2,
+    "ret": "{'FINISHED'}"
+   },
+   "scene_new": {
+    "ok": true,
+    "ms": 0.1,
+    "ret": "{'FINISHED'}"
+   },
+   "scene_delete": {
+    "ok": true,
+    "ms": 0.3,
+    "ret": "{'FINISHED'}"
+   },
+   "material_new": {
+    "ok": true,
+    "ms": 0.1,
+    "ret": "{'FINISHED'}"
+   },
+   "pref_addon_enable": {
+    "ok": true,
+    "ms": 6.9,
+    "ret": "{'FINISHED'}"
+   },
+   "wm_append": {
+    "ok": false,
+    "err": "RuntimeError: Error: '': nothing indicated\n"
+   },
+   "particle_system_add": {
+    "ok": true,
+    "ms": 1.4,
+    "ret": "{'FINISHED'}"
+   }
+  }
+ }
+}
+PROBE_JSON_END
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:33:43)
+
+Blender quit
