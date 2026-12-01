@@ -21,11 +21,12 @@ addon/bkit/           Blender 侧（安装为 add-on）
   __init__.py         register / timer 泵
   server.py           回环 socket，解析在子线程
   executor.py         主线程队列（4ms / 10 条预算）
-  commands.py         sys.ping / scene.list / object.get / object.set
+  domains.py          域表：transform / modifier（加能力只加一行）
+  commands.py         bkit_catalog / bkit_query / bkit_edit
   protocol.py         4 字节长度前缀 + JSON
 client/bkit_client.py 外部客户端与 CLI
-tests/                协议单测、服务端到端、无头 Blender 实测
-docs/                 01–06 调研与设计，07 工具面，08 评审分流
+tests/                协议单测、服务端端到端、无头 Blender 实测
+docs/                 01–08 调研、设计、评审分流
 ```
 
 ## 跑起来

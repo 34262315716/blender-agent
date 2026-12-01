@@ -6,6 +6,7 @@ from typing import Any
 
 import bpy
 
+from bkit import domains
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -82,8 +83,48 @@ def cmd_object_set(args: dict) -> dict:
     }
 
 
+def cmd_catalog(args: dict) -> dict:
+    return domains.catalog(str(args.get("domain", "")), str(args.get("verb", "")))
+
+
+def cmd_query(args: dict) -> dict:
+    """Read-only lookups. Never mutates the scene."""
+    target = args.get("target")
+    what = args.get("what")
+    if target == "scene" and what == "list":
+        return cmd_scene_list(args)
+    if target == "object" and what == "get":
+        return cmd_object_get({"name": args.get("name")})
+    if target == "object" and what == "modifiers":
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        obj = _object(name)
+        return {
+            "name": obj.name,
+            "modifiers": [
+                {"name": m.name, "type": m.type, "show_viewport": m.show_viewport}
+                for m in obj.modifiers
+            ],
+        }
+    raise CommandError("E_BAD_ARGS", f"unsupported query target/what: {target!r}/{what!r}")
+
+
+def cmd_edit(args: dict) -> dict:
+    """One object, one verb, one step."""
+    return domains.edit(
+        args.get("target", ""),
+        args.get("domain", ""),
+        args.get("verb", ""),
+        args.get("props") or {},
+    )
+
+
 def register(executor: Executor) -> None:
     executor.register("sys.ping", cmd_ping)
+    executor.register("bkit_catalog", cmd_catalog)
+    executor.register("bkit_query", cmd_query)
+    executor.register("bkit_edit", cmd_edit)
     executor.register("scene.list", cmd_scene_list)
     executor.register("object.get", cmd_object_get)
     executor.register("object.set", cmd_object_set)
