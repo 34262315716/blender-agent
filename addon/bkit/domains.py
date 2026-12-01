@@ -353,6 +353,147 @@ def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     raise CommandError("E_BAD_ARGS", f"unsupported text verb {verb!r}")
 
 
+# ---------------------------------------------------------------------- light
+
+
+def _light_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        kind = str(props.get("type", "POINT"))
+        data = bpy.data.lights.new(target, kind)
+        if "energy" in props:
+            data.energy = float(props["energy"])
+        if "color" in props:
+            data.color = tuple(props["color"])
+        created = bpy.data.objects.new(target, data)
+        if "location" in props:
+            created.location = props["location"]
+        bpy.context.scene.collection.objects.link(created)
+        return {"created": created.name, "type": kind}
+    if obj.type != "LIGHT":
+        raise CommandError("E_BAD_ARGS", f"{target!r} is {obj.type}, not a LIGHT")
+    if verb == "set":
+        applied = _set_props(obj.data, dict(props), set())
+        return {"name": obj.name, "set": applied}
+    if verb == "remove":
+        bpy.data.objects.remove(obj, do_unlink=True)
+        return {"removed": target}
+    raise CommandError("E_BAD_ARGS", f"unsupported light verb {verb!r}")
+
+
+# --------------------------------------------------------------------- camera
+
+
+def _camera_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        data = bpy.data.cameras.new(target)
+        if "lens" in props:
+            data.lens = float(props["lens"])
+        created = bpy.data.objects.new(target, data)
+        if "location" in props:
+            created.location = props["location"]
+        if "rotation" in props:
+            created.rotation_euler = props["rotation"]
+        bpy.context.scene.collection.objects.link(created)
+        return {"created": created.name, "lens": data.lens}
+    if obj.type != "CAMERA":
+        raise CommandError("E_BAD_ARGS", f"{target!r} is {obj.type}, not a CAMERA")
+    if verb == "set":
+        applied = []
+        if "lens" in props:
+            obj.data.lens = float(props["lens"])
+            applied.append("lens")
+        for key in ("location", "rotation_euler"):
+            if key in props:
+                setattr(obj, key, props[key])
+                applied.append(key)
+        if "active" in props and props["active"]:
+            bpy.context.scene.camera = obj
+            applied.append("active")
+        return {"name": obj.name, "set": applied}
+    if verb == "remove":
+        bpy.data.objects.remove(obj, do_unlink=True)
+        return {"removed": target}
+    raise CommandError("E_BAD_ARGS", f"unsupported camera verb {verb!r}")
+
+
+# ---------------------------------------------------------------------- world
+
+
+def _world_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        if bpy.data.worlds.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"a world named {target!r} already exists")
+        world = bpy.data.worlds.new(target)
+        world.use_nodes = True
+        bpy.context.scene.world = world
+        return {"created": world.name, "active": True}
+    world = bpy.data.worlds.get(target)
+    if world is None:
+        raise CommandError("E_NOT_FOUND", f"no world named {target!r}")
+    if verb == "set":
+        applied = []
+        if "color" in props:
+            world.color = tuple(props["color"])
+            applied.append("color")
+            if world.use_nodes and world.node_tree:
+                for node in world.node_tree.nodes:
+                    if node.type == "BACKGROUND":
+                        node.inputs["Color"].default_value = tuple(props["color"]) + (1.0,)
+                        break
+        if "strength" in props and world.use_nodes and world.node_tree:
+            for node in world.node_tree.nodes:
+                if node.type == "BACKGROUND":
+                    node.inputs["Strength"].default_value = float(props["strength"])
+                    break
+            applied.append("strength")
+        return {"name": world.name, "set": applied}
+    if verb == "activate":
+        bpy.context.scene.world = world
+        return {"active": world.name}
+    if verb == "remove":
+        if bpy.context.scene.world is world:
+            bpy.context.scene.world = None
+        bpy.data.worlds.remove(world)
+        return {"removed": target}
+    raise CommandError("E_BAD_ARGS", f"unsupported world verb {verb!r}")
+
+
+# ---------------------------------------------------------------------- scene
+
+
+SCENE_RENDER_PROPS = {
+    "engine": Str,
+    "resolution_x": Int,
+    "resolution_y": Int,
+    "resolution_percentage": Int,
+    "samples": Int,
+    "filepath": Str,
+}
+
+
+def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    scene = bpy.data.scenes.get(target) if target else bpy.context.scene
+    if scene is None:
+        raise CommandError("E_NOT_FOUND", f"no scene named {target!r}")
+    if verb == "set":
+        before = {
+            "engine": scene.render.engine,
+            "resolution": [scene.render.resolution_x, scene.render.resolution_y],
+            "samples": getattr(scene.eevee, "taa_render_samples", None),
+        }
+        for key in ("engine", "resolution_x", "resolution_y", "resolution_percentage", "filepath"):
+            if key in props:
+                setattr(scene.render, key, props[key])
+        if "samples" in props:
+            scene.eevee.taa_render_samples = int(props["samples"])
+        after = {
+            "engine": scene.render.engine,
+            "resolution": [scene.render.resolution_x, scene.render.resolution_y],
+            "samples": getattr(scene.eevee, "taa_render_samples", None),
+        }
+        return {"scene": scene.name, "before": before, "after": after}
+    raise CommandError("E_BAD_ARGS", f"unsupported scene verb {verb!r}")
+
 # -------------------------------------------------------------------- domains
 
 DOMAINS: dict[str, dict] = {
@@ -411,6 +552,45 @@ DOMAINS: dict[str, dict] = {
             "remove": {"name": Str},
         },
         "apply": _constraint_apply,
+    },
+    "light": {
+        "label": "Lights (create SUN/POINT/SPOT/AREA, set energy and color, remove)",
+        "verbs": {
+            "create": {"type": Str, "energy": Float, "color": Vec3, "location": Vec3},
+            "set": {"energy": Float, "color": Vec3, "*": Any_},
+            "remove": {},
+        },
+        "no_target_verbs": ("create",),
+        "apply": _light_apply,
+    },
+    "camera": {
+        "label": "Cameras (create, set lens and transform, make active, remove)",
+        "verbs": {
+            "create": {"lens": Float, "location": Vec3, "rotation": Vec3},
+            "set": {"lens": Float, "location": Vec3, "rotation_euler": Vec3, "active": Bool},
+            "remove": {},
+        },
+        "no_target_verbs": ("create",),
+        "apply": _camera_apply,
+    },
+    "world": {
+        "label": "World environment (create, set color and strength, activate)",
+        "verbs": {
+            "create": {},
+            "set": {"color": Vec3, "strength": Float},
+            "activate": {},
+            "remove": {},
+        },
+        "target_kind": "world",
+        "no_target_verbs": ("create", "remove"),
+        "apply": _world_apply,
+    },
+    "scene": {
+        "label": "Scene render settings (engine, resolution, samples, filepath)",
+        "verbs": {"set": SCENE_RENDER_PROPS},
+        "target_kind": "scene",
+        "no_target_verbs": ("set",),
+        "apply": _scene_apply,
     },
     "text": {
         "label": "Text blocks stored in the .blend (create, write, run, list, remove)",
