@@ -11,8 +11,8 @@
 | `bkit_query` | 只读：场景、对象、修改器 | ✅ P0 |
 | `bkit_edit` | 单对象 × 单动词写 | ✅ P0 |
 | `bkit_txn` | 批量 ≤32 步，一个 undo step | ⏳ P0 |
-| `bkit_verify` | 按判据验收 | ⏳ P0 |
-| `bkit_see` | 截图 / 渲染回传 | ⏳ P0 |
+| `bkit_verify` | 按判据验收 | ✅ P0 |
+| `bkit_see` | 相机渲染回传 PNG | ✅ P0 |
 | `bkit_exec` | 逃生口，需审批 | ⏳ P1 |
 
 ## 参数
@@ -34,6 +34,27 @@
   "props": {"name": "Bevel", "type": "BEVEL", "width": 0.002}
 }}
 ```
+
+## verify 判据
+
+| kind | 参数 | 说明 |
+| --- | --- | --- |
+| `exists` | `target` | 对象存在 |
+| `modifier` | `target`, `name` | 修改器存在 |
+| `dimension` | `target`, `expected` | 尺寸在容差内（默认 1e-3） |
+| `location` | `target`, `expected` | 位置在容差内 |
+| `count` | `expected` | 场景对象数 |
+| `material` | `target` | 至少一个材质槽 |
+
+返回 `{"passed": bool, "results": [...]}`，每条带 `status`（pass/fail/skipped）、`expected`、`actual`、`delta`。
+
+## see
+
+```json
+{"name": "bkit_see", "arguments": {"width": 640, "height": 480}}
+```
+
+用场景相机渲染成 PNG 返回 base64；渲染后恢复原本的分辨率与格式。320×240 实测 1.34 秒、48KB，属于同步阻塞，后续要作业化。
 
 ## 域表
 
