@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+import bmesh
 import bpy
+from mathutils import Vector
 
 from bkit.protocol import CommandError
 
@@ -61,7 +63,22 @@ def _object(name: str) -> Any:
     return obj
 
 
-def _set_transform(obj: Any, props: dict) -> dict:
+def _set_props(target: Any, props: dict, skip: set[str]) -> list[str]:
+    applied = []
+    for key, value in props.items():
+        if key in skip:
+            continue
+        if not hasattr(target, key):
+            raise CommandError("E_BAD_ARGS", f"{type(target).__name__} has no property {key!r}")
+        setattr(target, key, value)
+        applied.append(key)
+    return applied
+
+
+# ------------------------------------------------------------------ transform
+
+
+def _transform_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     before = {key: list(getattr(obj, key)) for key in ("location", "rotation_euler", "scale")}
     for key in ("location", "rotation_euler", "scale"):
         if key in props:
@@ -70,6 +87,8 @@ def _set_transform(obj: Any, props: dict) -> dict:
     after = {key: list(getattr(obj, key)) for key in ("location", "rotation_euler", "scale")}
     return {"before": before, "after": after}
 
+
+# ------------------------------------------------------------------- modifier
 
 MODIFIER_TYPES = {
     "BEVEL", "BOOLEAN", "MIRROR", "ARRAY", "SUBSURF", "SOLIDIFY", "SCREW",
@@ -86,19 +105,7 @@ def _modifier_find(obj: Any, name: str) -> Any:
     raise CommandError("E_NOT_FOUND", f"{obj.name!r} has no modifier {name!r}")
 
 
-def _set_props(target: Any, props: dict, skip: set[str]) -> list[str]:
-    applied = []
-    for key, value in props.items():
-        if key in skip:
-            continue
-        if not hasattr(target, key):
-            raise CommandError("E_BAD_ARGS", f"{type(target).__name__} has no property {key!r}")
-        setattr(target, key, value)
-        applied.append(key)
-    return applied
-
-
-def _modifier_edit(obj: Any, verb: str, props: dict) -> dict:
+def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     name = props.pop("name", "")
     if verb == "add":
         kind = props.pop("type", "")
@@ -114,8 +121,9 @@ def _modifier_edit(obj: Any, verb: str, props: dict) -> dict:
         applied = _set_props(modifier, dict(props), set())
         return {"name": modifier.name, "type": modifier.type, "set": applied}
     if verb == "remove":
+        removed = modifier.name
         obj.modifiers.remove(modifier)
-        return {"removed": name}
+        return {"removed": removed}
     if verb == "move":
         index = props.pop("index", None)
         if not isinstance(index, int):
@@ -125,11 +133,233 @@ def _modifier_edit(obj: Any, verb: str, props: dict) -> dict:
     raise CommandError("E_BAD_ARGS", f"unsupported modifier verb {verb!r}")
 
 
+# --------------------------------------------------------------------- object
+
+
+def _fill_shape(data: Any, shape: str, size: float) -> None:
+    """Give a new mesh real geometry; bmesh only, no window context needed."""
+    mesh = bmesh.new()
+    try:
+        if shape == "cube":
+            bmesh.ops.create_cube(mesh, size=size)
+        elif shape == "plane":
+            bmesh.ops.create_grid(mesh, x_segments=1, y_segments=1, size=size / 2.0)
+        elif shape == "sphere":
+            bmesh.ops.create_uvsphere(mesh, u_segments=16, v_segments=8, radius=size / 2.0)
+        elif shape == "cylinder":
+            bmesh.ops.create_cone(mesh, cap_ends=True, cap_tris=False, segments=16,
+                                  radius1=size / 2.0, radius2=size / 2.0, depth=size)
+        elif shape == "empty":
+            return
+        else:
+            raise CommandError("E_BAD_ARGS", f"unknown shape {shape!r}; use cube/plane/sphere/cylinder/empty")
+        mesh.to_mesh(data)
+    finally:
+        mesh.free()
+    data.update()
+
+
+def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        if bpy.data.objects.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"an object named {target!r} already exists")
+        kind = props.get("type", "MESH")
+        data = None
+        if kind == "MESH":
+            data = bpy.data.meshes.new(target)
+            _fill_shape(data, str(props.get("shape", "cube")), float(props.get("size", 1.0)))
+        created = bpy.data.objects.new(target, data)
+        if "location" in props:
+            created.location = props["location"]
+        bpy.context.scene.collection.objects.link(created)
+        return {"created": created.name, "type": kind}
+    if verb == "rename":
+        new_name = props["name"]
+        if bpy.data.objects.get(new_name) is not None:
+            raise CommandError("E_CONFLICT", f"an object named {new_name!r} already exists")
+        old_name = obj.name
+        obj.name = new_name
+        return {"renamed": [old_name, new_name]}
+    if verb == "delete":
+        bpy.data.objects.remove(obj, do_unlink=True)
+        return {"deleted": target}
+    if verb == "duplicate":
+        copy = obj.copy()
+        if obj.data is not None:
+            copy.data = obj.data.copy()
+        bpy.context.scene.collection.objects.link(copy)
+        return {"duplicated": copy.name}
+    raise CommandError("E_BAD_ARGS", f"unsupported object verb {verb!r}")
+
+
+# ----------------------------------------------------------------------- mesh
+
+
+def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if obj.type != "MESH" or obj.data is None:
+        raise CommandError("E_BAD_ARGS", f"{target!r} is {obj.type}, not a MESH")
+    before = [len(obj.data.vertices), len(obj.data.polygons)]
+    mesh = bmesh.new()
+    try:
+        mesh.from_mesh(obj.data)
+        if verb == "extrude":
+            offset = Vector(props.get("offset", (0.0, 0.0, 0.0)))
+            grown = bmesh.ops.extrude_face_region(mesh, geom=list(mesh.faces))
+            moved = [item for item in grown["geom"] if isinstance(item, bmesh.types.BMVert)]
+            if offset.length > 0:
+                bmesh.ops.translate(mesh, verts=moved, vec=offset)
+        elif verb == "bevel":
+            bmesh.ops.bevel(
+                mesh,
+                geom=list(mesh.edges),
+                offset=float(props.get("width", 0.01)),
+                segments=int(props.get("segments", 1)),
+                affect="EDGES",
+                clamp_overlap=True,
+            )
+        elif verb == "inset":
+            bmesh.ops.inset_region(
+                mesh,
+                faces=list(mesh.faces),
+                thickness=float(props.get("thickness", 0.01)),
+                use_even_offset=True,
+            )
+        elif verb == "triangulate":
+            bmesh.ops.triangulate(mesh, faces=list(mesh.faces))
+        else:
+            raise CommandError("E_BAD_ARGS", f"unsupported mesh verb {verb!r}")
+        mesh.to_mesh(obj.data)
+    finally:
+        mesh.free()
+    obj.data.update()
+    after = [len(obj.data.vertices), len(obj.data.polygons)]
+    return {"before": {"verts": before[0], "faces": before[1]},
+            "after": {"verts": after[0], "faces": after[1]}}
+
+
+# ------------------------------------------------------------------- material
+
+
+def _material_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        if bpy.data.materials.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"a material named {target!r} already exists")
+        material = bpy.data.materials.new(target)
+        material.use_nodes = True
+        color = props.get("color")
+        if color is not None:
+            node = None
+            for candidate in material.node_tree.nodes:
+                if candidate.type == "BSDF_PRINCIPLED":
+                    node = candidate
+                    break
+            if node is None:
+                raise CommandError("E_INTERNAL", "new material has no Principled BSDF")
+            rgba = list(color) + [1.0] if len(color) == 3 else list(color)
+            node.inputs["Base Color"].default_value = rgba
+        return {"created": material.name, "color": list(color) if color else None}
+    if verb == "assign":
+        name = props["name"]
+        material = bpy.data.materials.get(name)
+        if material is None:
+            raise CommandError("E_NOT_FOUND", f"no material named {name!r}")
+        if obj.data is None:
+            raise CommandError("E_BAD_ARGS", f"{target!r} has no data to carry materials")
+        obj.data.materials.append(material)
+        slots = [slot.material.name if slot.material else None for slot in obj.material_slots]
+        return {"assigned": material.name, "slots": slots}
+    if verb == "remove":
+        material = bpy.data.materials.get(target)
+        if material is None:
+            raise CommandError("E_NOT_FOUND", f"no material named {target!r}")
+        bpy.data.materials.remove(material)
+        return {"removed": target}
+    if verb == "clear":
+        if obj.data is None:
+            raise CommandError("E_BAD_ARGS", f"{target!r} has no data to carry materials")
+        obj.data.materials.clear()
+        return {"slots": []}
+    raise CommandError("E_BAD_ARGS", f"unsupported material verb {verb!r}")
+
+
+# ----------------------------------------------------------------- constraint
+
+
+def _constraint_find(obj: Any, name: str) -> Any:
+    for constraint in obj.constraints:
+        if constraint.name == name:
+            return constraint
+    raise CommandError("E_NOT_FOUND", f"{obj.name!r} has no constraint {name!r}")
+
+
+def _constraint_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "add":
+        kind = props.pop("type", "")
+        if not kind:
+            raise CommandError("E_BAD_ARGS", "constraint add needs a type")
+        constraint = obj.constraints.new(kind)
+        if "name" in props:
+            constraint.name = props.pop("name")
+        applied = _set_props(constraint, dict(props), set())
+        return {"name": constraint.name, "type": constraint.type, "set": applied}
+    name = props.pop("name", "")
+    constraint = _constraint_find(obj, name)
+    if verb == "set":
+        applied = _set_props(constraint, dict(props), set())
+        return {"name": constraint.name, "type": constraint.type, "set": applied}
+    if verb == "remove":
+        obj.constraints.remove(constraint)
+        return {"removed": name}
+    raise CommandError("E_BAD_ARGS", f"unsupported constraint verb {verb!r}")
+
+
+# ----------------------------------------------------------------------- text
+
+
+def _exec_allowed() -> bool:
+    entry = bpy.context.preferences.addons.get("bkit")
+    return bool(entry and getattr(entry.preferences, "allow_exec", False))
+
+
+def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "list":
+        return {"texts": [block.name for block in bpy.data.texts]}
+    if verb == "create":
+        if bpy.data.texts.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"a text block named {target!r} already exists")
+        block = bpy.data.texts.new(target)
+        return {"created": block.name}
+    block = bpy.data.texts.get(target)
+    if block is None:
+        raise CommandError("E_NOT_FOUND", f"no text block named {target!r}")
+    if verb == "write":
+        code = props["code"]
+        block.clear()
+        block.write(code)
+        return {"written": len(code), "lines": len(block.lines)}
+    if verb == "run":
+        if not _exec_allowed():
+            raise CommandError("E_FORBIDDEN",
+                               "running text blocks is disabled; enable it in the add-on preferences")
+        namespace: dict = {"bpy": bpy, "result": None}
+        exec(compile(block.as_string(), block.name, "exec"), namespace)
+        result = namespace.get("result")
+        if result is not None and not isinstance(result, (dict, list, str, int, float, bool)):
+            result = repr(result)
+        return {"ran": block.name, "result": result}
+    if verb == "remove":
+        bpy.data.texts.remove(block)
+        return {"removed": target}
+    raise CommandError("E_BAD_ARGS", f"unsupported text verb {verb!r}")
+
+
+# -------------------------------------------------------------------- domains
+
 DOMAINS: dict[str, dict] = {
     "transform": {
         "label": "Object location, rotation and scale",
         "verbs": {"set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3}},
-        "apply": lambda obj, verb, props: _set_transform(obj, props),
+        "apply": _transform_apply,
     },
     "modifier": {
         "label": "Modifier stack (add, set properties, remove, reorder)",
@@ -139,7 +369,61 @@ DOMAINS: dict[str, dict] = {
             "remove": {"name": Str},
             "move": {"name": Str, "index": Int},
         },
-        "apply": lambda obj, verb, props: _modifier_edit(obj, verb, props),
+        "apply": _modifier_apply,
+    },
+    "object": {
+        "label": "Object lifecycle (create, rename, delete, duplicate)",
+        "verbs": {
+            "create": {"type": Str, "location": Vec3, "shape": Str, "size": Float},
+            "rename": {"name": Str},
+            "delete": {},
+            "duplicate": {},
+        },
+        "no_target_verbs": ("create",),
+        "apply": _object_apply,
+    },
+    "mesh": {
+        "label": "Mesh topology edits on all faces/edges (extrude, bevel, inset, triangulate)",
+        "verbs": {
+            "extrude": {"offset": Vec3},
+            "bevel": {"width": Float, "segments": Int},
+            "inset": {"thickness": Float},
+            "triangulate": {},
+        },
+        "apply": _mesh_apply,
+    },
+    "material": {
+        "label": "Materials (create a Principled material, assign, clear slots)",
+        "verbs": {
+            "create": {"color": Vec3},
+            "assign": {"name": Str},
+            "clear": {},
+            "remove": {},
+        },
+        "no_target_verbs": ("create", "remove"),
+        "apply": _material_apply,
+    },
+    "constraint": {
+        "label": "Object constraints (add, set properties, remove)",
+        "verbs": {
+            "add": {"type": Str, "name": Str, "*": Any_},
+            "set": {"name": Str, "*": Any_},
+            "remove": {"name": Str},
+        },
+        "apply": _constraint_apply,
+    },
+    "text": {
+        "label": "Text blocks stored in the .blend (create, write, run, list, remove)",
+        "verbs": {
+            "create": {},
+            "write": {"code": Str},
+            "run": {},
+            "list": {},
+            "remove": {},
+        },
+        "target_kind": "text",
+        "no_target_verbs": ("list",),
+        "apply": _text_apply,
     },
 }
 
@@ -161,14 +445,16 @@ def catalog(domain: str = "", verb: str = "") -> dict:
 
 
 def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dict]:
-    if not isinstance(target, str) or not target:
-        raise CommandError("E_BAD_ARGS", "target must be one object name")
     data = DOMAINS.get(domain)
     if data is None:
         raise CommandError("E_BAD_ARGS", f"unknown domain {domain!r}")
     schema = data["verbs"].get(verb)
     if schema is None:
         raise CommandError("E_BAD_ARGS", f"{domain} has no verb {verb!r}")
+    target_kind = data.get("target_kind", "object")
+    optional = verb in data.get("no_target_verbs", ())
+    if not isinstance(target, str) or (not target and not optional):
+        raise CommandError("E_BAD_ARGS", "target must be one name")
     if not isinstance(props, dict):
         raise CommandError("E_BAD_ARGS", "props must be an object")
     unknown = [key for key in props if key not in schema and "*" not in schema]
@@ -178,11 +464,14 @@ def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dic
     for key, value in props.items():
         kind = schema.get(key, Any_)
         checked[key] = _coerce(value, kind, key)
-    return _object(target), checked
+    if target_kind == "object":
+        obj = None if optional else _object(target)
+    else:
+        obj = None
+    return obj, checked
 
 
 def edit(target: str, domain: str, verb: str, props: dict) -> dict:
     obj, checked = validate(target, domain, verb, props)
-    data = DOMAINS[domain]
-    result = data["apply"](obj, verb, checked)
+    result = DOMAINS[domain]["apply"](target, obj, verb, checked)
     return {"target": target, "domain": domain, "verb": verb, **result}

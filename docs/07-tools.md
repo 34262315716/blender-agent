@@ -62,6 +62,11 @@
 | --- | --- | --- |
 | `transform` | `set` | `location` / `rotation_euler` / `scale`（vec3） |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
+| `object` | `create` / `rename` / `delete` / `duplicate` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `name` |
+| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` | `offset`(vec3) / `width` / `segments` / `thickness` |
+| `material` | `create` / `assign` / `clear` | `color`(vec3) / `name` |
+| `constraint` | `add` / `set` / `remove` | `type` / `name` / `*` |
+| `text` | `create` / `write` / `run` / `list` / `remove` | `code`（`run` 受 allow_exec 控制） |
 
 扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。
 
