@@ -259,11 +259,37 @@ def cmd_see(args: dict) -> dict:
         "height": height,
     }
 
+def cmd_exec(args: dict) -> dict:
+    """Escape hatch. Disabled unless the user turns it on in preferences."""
+    import contextlib
+    import io
+
+    entry = bpy.context.preferences.addons.get("bkit")
+    options = entry.preferences if entry is not None else None
+    if options is None or not getattr(options, "allow_exec", False):
+        raise CommandError("E_FORBIDDEN",
+                           "bkit_exec is disabled; enable it in the add-on preferences")
+    code = args.get("code")
+    if not isinstance(code, str) or not code.strip():
+        raise CommandError("E_BAD_ARGS", "code must be a non-empty string")
+    namespace: dict = {"bpy": bpy, "result": None}
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            exec(compile(code, "<bkit_exec>", "exec"), namespace)
+    except BaseException as exc:  # noqa: BLE001 - reported to the caller
+        raise CommandError("E_EXEC", f"{type(exc).__name__}: {exc}") from exc
+    result = namespace.get("result")
+    if result is not None and not isinstance(result, (dict, list, str, int, float, bool)):
+        result = repr(result)
+    return {"stdout": out.getvalue()[-8000:], "stderr": err.getvalue()[-8000:], "result": result}
+
 def register(executor: Executor) -> None:
     executor.register("sys.ping", cmd_ping)
     executor.register("bkit_txn", cmd_txn)
     executor.register("bkit_verify", cmd_verify)
     executor.register("bkit_see", cmd_see)
+    executor.register("bkit_exec", cmd_exec)
     executor.register("bkit_catalog", cmd_catalog)
     executor.register("bkit_query", cmd_query)
     executor.register("bkit_edit", cmd_edit)
