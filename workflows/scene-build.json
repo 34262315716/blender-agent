@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "kind": "workflow",
+  "id": "scene-build",
+  "name": "从想法到可验收场景",
+  "description": "先定规格，再建形体，最后按判据验收；每一步都有对应的命令集。",
+  "goal": "产出一个尺寸可量、结构可改、画面可查的 Blender 场景。",
+  "stages": [
+    {
+      "id": "spec",
+      "name": "定规格",
+      "role": "hard-surface-modeler",
+      "command_set": "scene-assembly",
+      "command": "inventory",
+      "done_when": "对象清单与尺寸表写完，用户确认过关键尺寸"
+    },
+    {
+      "id": "blockout",
+      "name": "建白模",
+      "role": "hard-surface-modeler",
+      "command_set": "hard-surface",
+      "command": "blockout-forms",
+      "done_when": "主体对象的 dimensions 与规格差值 ≤1mm"
+    },
+    {
+      "id": "detail",
+      "name": "加细节",
+      "role": "hard-surface-modeler",
+      "command_set": "hard-surface",
+      "command": "add-details",
+      "done_when": "细节全部是修改器实现，bkit_query 可读回"
+    },
+    {
+      "id": "assemble",
+      "name": "装配",
+      "role": "hard-surface-modeler",
+      "command_set": "scene-assembly",
+      "command": "assembly-check",
+      "done_when": "三视图无穿插、无浮空"
+    },
+    {
+      "id": "review",
+      "name": "验收",
+      "role": "quality-reviewer",
+      "command_set": "hard-surface",
+      "command": "inspect-and-deliver",
+      "done_when": "bkit_verify 全部 pass，且评审员给出通过结论"
+    }
+  ]
+}

@@ -1,3 +1,8 @@
+---
+name: blockout
+description: 从参考图或一句话搭白模，只求比例与轮廓对；匹配「先搭个大概」「白模」「blockout」「块面」
+tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
+---
 # 白模流程（blockout）
 
 ## 什么时候用

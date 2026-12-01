@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "kind": "command_set",
+  "id": "scene-assembly",
+  "name": "场景装配",
+  "description": "把多个零件装成一个场景：清点 → 落位 → 装配检查 → 灯光相机 → 出图验收。",
+  "commands": [
+    {
+      "id": "inventory",
+      "name": "清点",
+      "prompt": "bkit_query scene.list 列出全部对象，按「主体 / 附件 / 环境 / 灯光 / 相机」分类，和需求清单逐项对照。缺的先补，多的先问用户要不要删。",
+      "tools": [
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "place",
+      "name": "落位",
+      "prompt": "按真实尺寸与相对关系摆放：一次一个对象用 transform.set，落位后 bkit_verify 查 location 与 dimensions。所有对象先落地（z 与支撑面对齐），再做层级调整。",
+      "tools": [
+        "bkit_edit",
+        "bkit_verify"
+      ]
+    },
+    {
+      "id": "assembly-check",
+      "name": "装配检查",
+      "prompt": "检查穿插、浮空、错位：bkit_verify 查 z 值与尺寸，bkit_see 从正面/侧面/顶面渲图。发现穿插就移开或改尺寸，不要靠「看着差不多」放过。工坊实测过目测 31 个物件产生 47 处相交。",
+      "tools": [
+        "bkit_verify",
+        "bkit_see"
+      ]
+    },
+    {
+      "id": "lighting-camera",
+      "name": "灯光相机",
+      "prompt": "用 light.create 加主光（SUN 或 AREA），camera.create 建相机并 set active。bkit_see 渲一帧看构图与曝光，不满意就调 energy 和 lens，一次只改一个参数。",
+      "tools": [
+        "bkit_edit",
+        "bkit_see"
+      ]
+    },
+    {
+      "id": "render-deliver",
+      "name": "出图交付",
+      "prompt": "按交付要求设 scene.set（分辨率、采样），bkit_see 出图检查，最后 io.export 导出场景或对象。报告里写清楚：渲了几张、每张多大、有没有不合格项。",
+      "tools": [
+        "bkit_edit",
+        "bkit_see"
+      ]
+    }
+  ]
+}

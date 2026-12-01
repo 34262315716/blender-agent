@@ -16,6 +16,11 @@ from bkit_client import Client  # noqa: E402
 
 PORT = int(__import__("os").environ.get("BKIT_PORT", "9878"))
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
+CONTENT_DIRS = {
+    "command_set": Path(__file__).resolve().parent.parent / "command_sets",
+    "role": Path(__file__).resolve().parent.parent / "roles",
+    "workflow": Path(__file__).resolve().parent.parent / "workflows",
+}
 
 TOOLS = [
     {
@@ -93,6 +98,17 @@ TOOLS = [
         },
     },
     {
+        "name": "bkit_content",
+        "description": "List or read command sets, roles and workflows (JSON). Call with no arguments to list every kind.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["command_set", "role", "workflow"]},
+                "id": {"type": "string"},
+            },
+        },
+    },
+    {
         "name": "bkit_skill",
         "description": "List modeling skill guides, or read one by name (blockout, precision, assembly).",
         "inputSchema": {
@@ -142,6 +158,33 @@ def handle(request: dict) -> None:
         params = request.get("params") or {}
         name = params.get("name")
         arguments = params.get("arguments") or {}
+        if name == "bkit_content":
+            kind = str(arguments.get("kind", "")).strip()
+            wanted = str(arguments.get("id", "")).strip()
+            if not kind:
+                listing = {name: sorted(p.stem for p in folder.glob("*.json"))
+                           for name, folder in CONTENT_DIRS.items()}
+                body = json.dumps(listing, ensure_ascii=False)
+                failed = False
+            else:
+                folder = CONTENT_DIRS.get(kind)
+                if folder is None:
+                    body = f"unknown kind {kind!r}; use command_set, role or workflow"
+                    failed = True
+                elif not wanted:
+                    body = json.dumps(sorted(p.stem for p in folder.glob("*.json")), ensure_ascii=False)
+                    failed = False
+                else:
+                    path = folder / f"{wanted}.json"
+                    if path.is_file():
+                        body = path.read_text(encoding="utf-8")
+                        failed = False
+                    else:
+                        body = f"no {kind} named {wanted!r}; available: " + ", ".join(sorted(p.stem for p in folder.glob("*.json")))
+                        failed = True
+            _reply({"jsonrpc": "2.0", "id": request_id,
+                    "result": {"content": [{"type": "text", "text": body}], "isError": failed}})
+            return
         if name == "bkit_skill":
             skill_name = str(arguments.get("name", "")).strip()
             if not skill_name:

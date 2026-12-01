@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "kind": "command_set",
+  "id": "character-production",
+  "name": "角色制作",
+  "description": "从设定到可交付角色：比例 → 主体块 → 头部与手 → 服装分件 → 拓扑 → 表情与骨骼 → 验收。",
+  "commands": [
+    {
+      "id": "define-proportions",
+      "name": "定比例",
+      "prompt": "把设定里的身高、头身比、关键宽度写成数字：身高（米）、头高、肩宽、腰宽、腿长、臂展。用 bkit_edit 的 object.create 建一个身高参考块（size=身高），再用 mesh 或 object 逐段搭比例尺。没有数字就先问，不要按「看起来差不多」建。",
+      "tools": [
+        "bkit_edit",
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "block-body",
+      "name": "搭主体块",
+      "prompt": "按比例尺搭躯干、四肢、头部的基础块：每个块一个 object.create（cube 或 cylinder），transform.set 摆到对应位置。先只求比例对，不做细节。每块建完 bkit_query 读 dimensions，与比例表逐项核对。",
+      "tools": [
+        "bkit_edit",
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "head-and-hands",
+      "name": "头部与手",
+      "prompt": "头部用球体基形（shape=sphere）加 SUBSURF 修改器做过渡，眼睛位置用两个小方块定位后再替换。手先做方块手掌 + 分段手指，一次一个。这个阶段所有造型都用修改器，不用 bmesh 直接改。",
+      "tools": [
+        "bkit_edit"
+      ]
+    },
+    {
+      "id": "costume-breakdown",
+      "name": "服装分件",
+      "prompt": "服装按「独立可替换」原则分件：每件一个对象，用 SOLIDIFY 给厚度、BEVEL 给边缘。分件前先和用户确认哪些要分开、哪些合并；分件后 bkit_query scene.list 确认命名可读。",
+      "tools": [
+        "bkit_edit",
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "retopo-check",
+      "name": "拓扑检查",
+      "prompt": "检查面数、非流形、翻转面、修改器顺序。bkit_verify 查关键尺寸；bkit_see 渲三视图看轮廓。拓扑重排本身不可回滚，需要时说明并先 bkit_txn 留记录。",
+      "tools": [
+        "bkit_verify",
+        "bkit_see"
+      ]
+    },
+    {
+      "id": "rig-and-deliver",
+      "name": "骨骼与交付",
+      "prompt": "骨骼与蒙皮 bkit 当前不覆盖：用 bkit_exec 前明确告知这是逃生口。绑定后回到 bkit 通道做验收：bkit_verify 查骨骼存在，bkit_see 看形变是否崩。最后按交付格式 io.export。",
+      "tools": [
+        "bkit_exec",
+        "bkit_verify",
+        "bkit_see"
+      ]
+    }
+  ]
+}

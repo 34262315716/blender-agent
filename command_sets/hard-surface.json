@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "kind": "command_set",
+  "id": "hard-surface",
+  "name": "硬表面建模",
+  "description": "按真实尺度做功能性硬表面：定义规格 → 白模 → 功能细节 → 拓扑 → UV → 验收。",
+  "commands": [
+    {
+      "id": "define-spec",
+      "name": "定义规格",
+      "prompt": "把需求和参考整理成硬表面规格：用途、真实尺寸（长宽高，米）、可动部件、装配逻辑、细节层级、材质分界、交付目标。先 bkit_query 看现有对象与尺度参照，再输出规格。尺寸不确定就先问用户，不要目测估算。",
+      "tools": [
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "blockout-forms",
+      "name": "建主次形体",
+      "prompt": "按规格里的尺寸建主次形体：先用 bkit_edit 的 object.create 建方块（shape=cube，size 给准确米数），再用 transform.set 摆到真实位置。一次建一个对象，每建完一个 bkit_query 读回 dimensions 核对。建立轮廓、比例、面板层级、壁厚、轴心、间隙、对称，先不做三级细节。",
+      "tools": [
+        "bkit_edit",
+        "bkit_query"
+      ]
+    },
+    {
+      "id": "add-details",
+      "name": "加功能细节",
+      "prompt": "只加有功能和参考支撑的细节：接缝、紧固件、通风口、控制件、关节、把手、磨损区。倒角一律用 bkit_edit 的 modifier.add（BEVEL），不要用 mesh.bevel 直接改网格——前者参数可调、可回退。开孔用 BOOLEAN 修改器，保留原形以便检查。每加一个细节 bkit_see 渲一帧看效果。",
+      "tools": [
+        "bkit_edit",
+        "bkit_see"
+      ]
+    },
+    {
+      "id": "check-topology",
+      "name": "查拓扑",
+      "prompt": "检查拓扑与修改器栈：bkit_query 读 object.modifiers 看顺序（变换 → 布尔 → 倒角 → 细分），bkit_verify 查关键尺寸，bkit_see 多角度看有没有破面、翻面、穿插。只修被证据证明有问题的地方，不要为了「看起来更干净」整批重建。",
+      "tools": [
+        "bkit_query",
+        "bkit_verify",
+        "bkit_see"
+      ]
+    },
+    {
+      "id": "prepare-uv",
+      "name": "处理 UV",
+      "prompt": "UV 展开属于编辑模式操作，bkit 当前不覆盖：用 bkit_exec 跑 uv unwrap 时先说明这是不可回滚的逃生口，执行前 bkit_txn 留一次 dry-run 记录，并在报告里写明「UV 这一步走了脚本」。如果用户要求完全可回滚，先停下来商量。",
+      "tools": [
+        "bkit_exec",
+        "bkit_txn"
+      ]
+    },
+    {
+      "id": "inspect-and-deliver",
+      "name": "验收交付",
+      "prompt": "按规格逐条验收：bkit_verify 查每个对象的尺寸与位置，bkit_see 从正面/侧面/顶面各渲一帧，检查轮廓、比例线索、边缘语言、材质分界、浮空与穿插。全部通过才算完成；任何一条不过就回到对应步骤改，不要口头宣布完成。最后用 io.export 按交付目标导出。",
+      "tools": [
+        "bkit_verify",
+        "bkit_see",
+        "bkit_edit"
+      ]
+    }
+  ]
+}

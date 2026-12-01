@@ -1,3 +1,8 @@
+---
+name: precision
+description: 白模摆好后按真实尺寸做细节；匹配「倒角」「开孔」「壁厚」「精确」「按尺寸」
+tools: bkit_query bkit_edit bkit_verify bkit_see
+---
 # 精确建模（precision）
 
 ## 什么时候用

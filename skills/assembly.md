@@ -1,3 +1,8 @@
+---
+name: assembly
+description: 多零件拼完后查穿插、浮空、错位；匹配「装配」「拼起来」「检查一下」「有没有穿模」
+tools: bkit_query bkit_edit bkit_verify bkit_see
+---
 # 装配检查（assembly）
 
 ## 什么时候用
