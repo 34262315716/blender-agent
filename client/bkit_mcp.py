@@ -1,0 +1,182 @@
+"""Minimal MCP server (stdio) that forwards to a running bkit bridge.
+
+    python client/bkit_mcp.py
+
+Configure it as a stdio MCP server; every tool maps 1:1 to a bridge command.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bkit_client import Client  # noqa: E402
+
+PORT = int(__import__("os").environ.get("BKIT_PORT", "9878"))
+
+TOOLS = [
+    {
+        "name": "bkit_catalog",
+        "description": "Query the domain table: call with no arguments for domains, with domain for its verbs, with domain+verb for the property schema.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "domain": {"type": "string"},
+                "verb": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "bkit_query",
+        "description": "Read-only lookups: scene.list, object.get, object.modifiers.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "enum": ["scene", "object"]},
+                "what": {"type": "string", "enum": ["list", "get", "modifiers"]},
+                "name": {"type": "string"},
+                "limit": {"type": "integer"},
+            },
+            "required": ["target", "what"],
+        },
+    },
+    {
+        "name": "bkit_edit",
+        "description": "One object, one verb. target is a single name, never a list. Domains and props come from bkit_catalog.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string"},
+                "domain": {"type": "string"},
+                "verb": {"type": "string"},
+                "props": {"type": "object"},
+            },
+            "required": ["target", "domain", "verb"],
+        },
+    },
+    {
+        "name": "bkit_txn",
+        "description": "Batch up to 32 steps. Dry-run by default; one undo step when applied.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {"type": "array", "items": {"type": "object"}},
+                "dry_run": {"type": "boolean"},
+            },
+            "required": ["steps"],
+        },
+    },
+    {
+        "name": "bkit_verify",
+        "description": "Deterministic acceptance checks: exists, modifier, dimension, location, count, material.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "checks": {"type": "array", "items": {"type": "object"}},
+                "tolerance": {"type": "number"},
+            },
+            "required": ["checks"],
+        },
+    },
+    {
+        "name": "bkit_see",
+        "description": "Render the active camera to a PNG and return it as base64.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "width": {"type": "integer"},
+                "height": {"type": "integer"},
+            },
+        },
+    },
+    {
+        "name": "bkit_exec",
+        "description": "Escape hatch: run Python inside Blender. Disabled unless enabled in the add-on preferences.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"code": {"type": "string"}},
+            "required": ["code"],
+        },
+    },
+]
+
+
+def _reply(payload: dict) -> None:
+    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+    sys.stdout.flush()
+
+
+def _error(request_id, code: int, message: str) -> None:
+    _reply({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}})
+
+
+def handle(request: dict) -> None:
+    method = request.get("method")
+    request_id = request.get("id")
+    if method == "initialize":
+        _reply({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "bkit", "version": "0.1.0"},
+            },
+        })
+        return
+    if method == "tools/list":
+        _reply({"jsonrpc": "2.0", "id": request_id, "result": {"tools": TOOLS}})
+        return
+    if method == "tools/call":
+        params = request.get("params") or {}
+        name = params.get("name")
+        arguments = params.get("arguments") or {}
+        if name not in {tool["name"] for tool in TOOLS}:
+            _error(request_id, -32602, f"unknown tool {name!r}")
+            return
+        try:
+            with Client(port=PORT) as client:
+                response = client.call(name, arguments)
+        except OSError as exc:
+            _reply({
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "result": {
+                    "content": [{"type": "text", "text": f"bridge unreachable on {PORT}: {exc}"}],
+                    "isError": True,
+                },
+            })
+            return
+        text = json.dumps(response, ensure_ascii=False)
+        _reply({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "result": {
+                "content": [{"type": "text", "text": text}],
+                "isError": not response.get("ok", False),
+            },
+        })
+        return
+    if method in ("notifications/initialized", "notifications/cancelled"):
+        return
+    _error(request_id, -32601, f"method not found: {method}")
+
+
+def main() -> int:
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            _error(None, -32700, "parse error")
+            continue
+        handle(request)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
