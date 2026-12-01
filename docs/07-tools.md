@@ -72,6 +72,7 @@
 | `scene` | `set` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` |
 | `node` | `add` / `link` / `set` / `remove` / `list` | `type` / `name` / `from_node` / `from_socket` / `to_node` / `to_socket`（可加 `*_node_type` 按类型定位，中文界面用得上） |
 | `animation` | `keyframe` / `list` / `delete` / `clear` | `data_path` / `frame` / `value`（5.3 的 layered action 已适配） |
+| `io` | `export` / `import` | `format`(obj/fbx/gltf/stl) / `path` |
 | `text` | `create` / `write` / `run` / `list` / `remove` | `code`（`run` 受 allow_exec 控制） |
 
 扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。

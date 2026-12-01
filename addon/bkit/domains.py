@@ -353,6 +353,39 @@ def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     raise CommandError("E_BAD_ARGS", f"unsupported text verb {verb!r}")
 
 
+# ------------------------------------------------------------------------- io
+
+
+IO_FORMATS = ("obj", "fbx", "gltf", "stl")
+
+
+def _io_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    path = props["path"]
+    fmt = str(props.get("format", "obj"))
+    if fmt not in IO_FORMATS:
+        raise CommandError("E_BAD_ARGS", f"unsupported format {fmt!r}; use {list(IO_FORMATS)}")
+    if verb == "export":
+        if fmt == "obj":
+            bpy.ops.wm.obj_export(filepath=path)
+        elif fmt == "fbx":
+            bpy.ops.export_scene.fbx(filepath=path)
+        elif fmt == "gltf":
+            bpy.ops.export_scene.gltf(filepath=path)
+        else:
+            bpy.ops.wm.stl_export(filepath=path)
+        return {"exported": path, "format": fmt}
+    if verb == "import":
+        if fmt == "obj":
+            bpy.ops.wm.obj_import(filepath=path)
+        elif fmt == "fbx":
+            bpy.ops.import_scene.fbx(filepath=path)
+        elif fmt == "gltf":
+            bpy.ops.import_scene.gltf(filepath=path)
+        else:
+            bpy.ops.wm.stl_import(filepath=path)
+        return {"imported": path, "format": fmt}
+    raise CommandError("E_BAD_ARGS", f"unsupported io verb {verb!r}")
+
 # ------------------------------------------------------------------ animation
 
 
@@ -686,6 +719,16 @@ DOMAINS: dict[str, dict] = {
             "remove": {"name": Str},
         },
         "apply": _constraint_apply,
+    },
+    "io": {
+        "label": "Import and export (obj, fbx, gltf, stl)",
+        "verbs": {
+            "export": {"format": Str, "path": Str},
+            "import": {"format": Str, "path": Str},
+        },
+        "target_kind": "file",
+        "no_target_verbs": ("export", "import"),
+        "apply": _io_apply,
     },
     "animation": {
         "label": "Keyframes (insert, list, delete, clear)",
