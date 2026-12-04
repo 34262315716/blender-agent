@@ -2739,3 +2739,7 @@ DOMAINS.update(_ext_curves.DOMAINS)
 # vertex transform and merge semantics on the existing mesh domain
 from bkit import domains_mesh_editing as _ext_mesh_editing
 _ext_mesh_editing.install(DOMAINS["mesh"])
+
+# lattice domain: control-point deform cages
+from bkit import domains_lattice as _ext_lattice
+DOMAINS.update(_ext_lattice.DOMAINS)
