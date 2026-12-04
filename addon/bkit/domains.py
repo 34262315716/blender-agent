@@ -111,7 +111,142 @@ def _link_object(obj: Any, collection_name: str = "") -> str:
 # ------------------------------------------------------------------ transform
 
 
+def _rotation_matrix(obj: Any) -> Matrix:
+    mode = getattr(obj, "rotation_mode", "XYZ")
+    if mode == "QUATERNION":
+        return obj.rotation_quaternion.to_matrix().to_4x4()
+    if mode == "AXIS_ANGLE":
+        angle = obj.rotation_axis_angle[0]
+        axis = Vector(obj.rotation_axis_angle[1:4])
+        return Quaternion(axis, angle).to_matrix().to_4x4()
+    return obj.rotation_euler.to_matrix().to_4x4()
+
+
+def _reset_rotation(obj: Any) -> None:
+    mode = getattr(obj, "rotation_mode", "XYZ")
+    if mode == "QUATERNION":
+        obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+    elif mode == "AXIS_ANGLE":
+        obj.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
+    obj.rotation_euler = (0.0, 0.0, 0.0)
+
+
+def _selection_snapshot(view_layer: Any) -> tuple[list, Any]:
+    return ([item for item in view_layer.objects if item.select_get()],
+            view_layer.objects.active)
+
+
+def _selection_restore(view_layer: Any, snapshot: tuple[list, Any]) -> None:
+    selected, active = snapshot
+    for item in view_layer.objects:
+        item.select_set(False)
+    for item in selected:
+        item.select_set(True)
+    view_layer.objects.active = active
+
+
+def _bake_transform_data(obj: Any, flags: dict) -> None:
+    """Data-layer fallback: fold T/R/S into the mesh vertices."""
+    if obj.type != "MESH" or obj.data is None:
+        if obj.type == "EMPTY":
+            if flags["location"]:
+                obj.location = (0.0, 0.0, 0.0)
+            if flags["rotation"]:
+                _reset_rotation(obj)
+            if flags["scale"]:
+                obj.scale = (1.0, 1.0, 1.0)
+            return
+        raise CommandError("E_UNSUPPORTED",
+                           f"data fallback cannot bake a {obj.type} object")
+    matrix = Matrix.Identity(4)
+    if flags["scale"]:
+        matrix = Matrix.Diagonal(Vector(obj.scale).to_4d()) @ matrix
+    if flags["rotation"]:
+        matrix = _rotation_matrix(obj) @ matrix
+    if flags["location"]:
+        matrix = Matrix.Translation(Vector(obj.location)) @ matrix
+    if obj.data.users > 1:
+        obj.data = obj.data.copy()
+    obj.data.transform(matrix)
+    obj.data.update()
+    if flags["location"]:
+        obj.location = (0.0, 0.0, 0.0)
+    if flags["rotation"]:
+        _reset_rotation(obj)
+    if flags["scale"]:
+        obj.scale = (1.0, 1.0, 1.0)
+
+
+def _transform_bake(obj: Any, props: dict) -> dict:
+    flags = {
+        "location": props.get("location", False) is True,
+        "rotation": props.get("rotation", False) is True,
+        "scale": props.get("scale", True) is not False,
+    }
+    if not any(flags.values()):
+        raise CommandError("E_BAD_ARGS",
+                           "transform.apply needs scale, rotation or location")
+    before = {
+        "location": list(obj.location),
+        "rotation_euler": list(obj.rotation_euler),
+        "scale": list(obj.scale),
+        "dimensions": list(obj.dimensions),
+    }
+    warning = None
+    if obj.parent is not None:
+        warning = (f"object is parented to {obj.parent.name!r}; only its local transform "
+                   "is baked, the parent link and parent inverse stay as they are")
+    if obj.type not in ("MESH", "CURVE", "SURFACE", "META", "FONT", "EMPTY", "LATTICE"):
+        raise CommandError("E_BAD_ARGS",
+                           f"transform.apply cannot bake a {obj.type} object")
+    if obj.data is not None and getattr(obj.data, "users", 1) > 1:
+        raise CommandError(
+            "E_CONFLICT",
+            f"{obj.name!r} uses a shared mesh ({obj.data.users} users); "
+            "duplicate the data first",
+        )
+    view_layer = bpy.context.view_layer
+    snapshot = _selection_snapshot(view_layer)
+    method = "operator"
+    try:
+        for item in view_layer.objects:
+            item.select_set(False)
+        obj.select_set(True)
+        view_layer.objects.active = obj
+        result = bpy.ops.object.transform_apply(
+            location=flags["location"], rotation=flags["rotation"], scale=flags["scale"])
+        if "FINISHED" not in result:
+            raise RuntimeError(f"operator returned {sorted(result)}")
+    except Exception as exc:  # noqa: BLE001 - context/poll problems fall back
+        method = "data"
+        try:
+            _bake_transform_data(obj, flags)
+        except CommandError:
+            raise
+        except Exception as data_exc:  # noqa: BLE001
+            raise CommandError(
+                "E_FORBIDDEN",
+                f"transform_apply failed ({exc}); data fallback failed ({data_exc})",
+            ) from data_exc
+    finally:
+        _selection_restore(view_layer, snapshot)
+    after = {
+        "location": list(obj.location),
+        "rotation_euler": list(obj.rotation_euler),
+        "scale": list(obj.scale),
+        "dimensions": list(obj.dimensions),
+    }
+    result = {"applied": flags, "method": method, "before": before, "after": after}
+    if warning:
+        result["warning"] = warning
+    return result
+
+
 def _transform_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "apply":
+        return _transform_bake(obj, props)
+    if verb != "set":
+        raise CommandError("E_BAD_ARGS", f"unsupported transform verb {verb!r}")
     before = {key: list(getattr(obj, key)) for key in ("location", "rotation_euler", "scale")}
     for key in ("location", "rotation_euler", "scale"):
         if key in props:
@@ -148,6 +283,92 @@ def _modifier_settings(modifier: Any, props: dict) -> tuple[dict, list[str], lis
     return normalized, notes, refs
 
 
+def _apply_modifier_data(obj: Any, modifier: Any, reason: Any) -> Any:
+    """Fallback: evaluate only this modifier and replace the mesh data."""
+    others = [(item, item.show_viewport, item.show_render)
+              for item in obj.modifiers if item is not modifier]
+    for item, _, _ in others:
+        item.show_viewport = False
+        item.show_render = False
+    mesh = None
+    try:
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(
+            obj, preserve_all_data_layers=True, depsgraph=depsgraph)
+    except Exception as exc:  # noqa: BLE001 - reported below
+        raise CommandError(
+            "E_FORBIDDEN",
+            f"modifier_apply failed ({reason}); data fallback failed ({exc})",
+        ) from exc
+    finally:
+        for item, viewport, render in others:
+            item.show_viewport = viewport
+            item.show_render = render
+    if mesh is None:
+        raise CommandError("E_FORBIDDEN",
+                           f"modifier_apply failed ({reason}); fallback produced no mesh")
+    mesh.name = obj.data.name + "_applied"
+    obj.data = mesh
+    obj.modifiers.remove(modifier)
+    return mesh
+
+
+def _apply_modifier(obj: Any, modifier: Any) -> dict:
+    if obj.type != "MESH" or obj.data is None:
+        raise CommandError("E_BAD_ARGS", f"{obj.name!r} is {obj.type}, not a MESH")
+    if getattr(obj.data, "users", 1) > 1:
+        raise CommandError(
+            "E_CONFLICT",
+            f"{obj.name!r} uses a shared mesh ({obj.data.users} users); "
+            "duplicate the data first",
+        )
+    viewport = bool(getattr(modifier, "show_viewport", True))
+    render = bool(getattr(modifier, "show_render", True))
+    if not viewport and not render:
+        raise CommandError(
+            "E_FORBIDDEN",
+            f"modifier {modifier.name!r} is disabled (show_viewport and show_render "
+            "are both false); enable it before applying",
+        )
+    warning = None
+    if not viewport:
+        warning = (f"modifier {modifier.name!r} is hidden in the viewport; "
+                   "its render settings were used")
+    before = {"verts": len(obj.data.vertices), "faces": len(obj.data.polygons)}
+    view_layer = bpy.context.view_layer
+    snapshot = _selection_snapshot(view_layer)
+    method = "operator"
+    try:
+        for item in view_layer.objects:
+            item.select_set(False)
+        obj.select_set(True)
+        view_layer.objects.active = obj
+        result = bpy.ops.object.modifier_apply(modifier=modifier.name)
+        if "FINISHED" not in result:
+            raise RuntimeError(f"operator returned {sorted(result)}")
+        if any(item.name == modifier.name for item in obj.modifiers):
+            raise RuntimeError("modifier stayed on the stack")
+    except Exception as exc:  # noqa: BLE001 - context/poll problems fall back
+        method = "data"
+        _apply_modifier_data(obj, modifier, exc)
+    finally:
+        _selection_restore(view_layer, snapshot)
+    after = {"verts": len(obj.data.vertices), "faces": len(obj.data.polygons)}
+    result = {
+        "applied": True,
+        "name": modifier.name,
+        "type": modifier.type,
+        "verts_before": before["verts"],
+        "verts_after": after["verts"],
+        "faces_before": before["faces"],
+        "faces_after": after["faces"],
+        "method": method,
+    }
+    if warning:
+        result["warning"] = warning
+    return result
+
+
 def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     name = props.pop("name", "")
     if verb == "add":
@@ -167,6 +388,8 @@ def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         applied = _set_props(modifier, settings, set())
         return {"name": modifier.name, "type": modifier.type, "set": applied,
                 "refs": refs, "normalized": notes}
+    if verb == "apply":
+        return _apply_modifier(obj, modifier)
     if verb == "remove":
         removed = modifier.name
         obj.modifiers.remove(modifier)
@@ -204,6 +427,119 @@ def _fill_shape(data: Any, shape: str, size: float) -> None:
     finally:
         mesh.free()
     data.update()
+
+
+def _parent_cycle(obj: Any, parent: Any) -> bool:
+    node = parent
+    seen: set[int] = set()
+    while node is not None and id(node) not in seen:
+        seen.add(id(node))
+        if node == obj:
+            return True
+        node = getattr(node, "parent", None)
+    return False
+
+
+def _world_location(obj: Any) -> list[float]:
+    return list(obj.matrix_world.translation)
+
+
+def _parent_space_matrix(parent: Any, kind: str, bone_name: str) -> Matrix:
+    matrix = parent.matrix_world.copy()
+    if kind == "BONE" and bone_name:
+        bones = getattr(getattr(parent, "data", None), "bones", None)
+        bone = bones.get(bone_name) if bones is not None else None
+        if bone is not None:
+            matrix = matrix @ bone.matrix_local
+    return matrix
+
+
+def _object_parent(obj: Any, props: dict) -> dict:
+    parent_name = str(props.get("parent", "")).strip()
+    if not parent_name:
+        raise CommandError("E_BAD_ARGS", "object.parent needs a parent name")
+    parent = bpy.data.objects.get(parent_name)
+    if parent is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {parent_name!r}")
+    if parent == obj:
+        raise CommandError("E_BAD_ARGS", "cannot parent an object to itself")
+    if _parent_cycle(obj, parent):
+        raise CommandError("E_BAD_ARGS",
+                           f"parenting {obj.name!r} to {parent.name!r} would create a cycle")
+    kind = plan.parent_type(props.get("parent_type", "OBJECT"))
+    expected = {"ARMATURE": "ARMATURE", "BONE": "ARMATURE", "CURVE": "CURVE",
+                "LATTICE": "LATTICE"}.get(kind)
+    if expected and parent.type != expected:
+        raise CommandError("E_BAD_ARGS",
+                           f"parent_type {kind} needs a {expected} parent, "
+                           f"{parent.name!r} is {parent.type}")
+    keep = props.get("keep_transform", True) is not False
+    bone_name = ""
+    vertices = None
+    if kind == "BONE":
+        bone_name = str(props.get("parent_bone", "")).strip()
+        if not bone_name:
+            raise CommandError("E_BAD_ARGS", "parent_type BONE needs parent_bone")
+        bones = getattr(getattr(parent, "data", None), "bones", None)
+        if bones is None or bones.get(bone_name) is None:
+            available = [bone.name for bone in bones] if bones is not None else []
+            raise CommandError("E_NOT_FOUND",
+                               f"{parent.name!r} has no bone {bone_name!r}; "
+                               f"available: {available}")
+    if kind == "VERTEX":
+        vertices = plan.parent_vertices(props.get("parent_vertices"))
+    before = _world_location(obj)
+    obj.parent = parent
+    obj.parent_type = kind
+    obj.parent_bone = bone_name
+    if vertices is not None:
+        obj.parent_vertices = vertices
+    if keep:
+        obj.matrix_parent_inverse = _parent_space_matrix(parent, kind, bone_name).inverted()
+    else:
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+    result = {
+        "parented": [obj.name, parent.name],
+        "parent_type": kind,
+        "keep_transform": keep,
+        "before": before,
+        "after": _world_location(obj),
+        "matrix_parent_inverse": [list(row) for row in obj.matrix_parent_inverse],
+    }
+    if bone_name:
+        result["parent_bone"] = bone_name
+    if vertices is not None:
+        result["parent_vertices"] = vertices
+    if not keep:
+        result["note"] = ("keep_transform=false: the object keeps its local transform, "
+                          "so its world position may move")
+    return result
+
+
+def _object_parent_clear(obj: Any, props: dict) -> dict:
+    keep = props.get("keep_transform", True) is not False
+    if obj.parent is None:
+        return {"cleared": False, "name": obj.name, "note": "object has no parent"}
+    parent_name = obj.parent.name
+    world_before = obj.matrix_world.copy()
+    before = list(world_before.translation)
+    obj.parent = None
+    obj.parent_type = "OBJECT"
+    obj.parent_bone = ""
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+    if keep:
+        obj.matrix_world = world_before
+    bpy.context.view_layer.update()
+    result = {
+        "cleared": True,
+        "name": obj.name,
+        "parent": parent_name,
+        "keep_transform": keep,
+        "before": before,
+        "after": _world_location(obj),
+    }
+    return result
 
 
 def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -260,6 +596,10 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             copy.data = obj.data.copy()
         linked = _link_object(copy, collection_name)
         return {"duplicated": copy.name, "collection": linked}
+    if verb == "parent":
+        return _object_parent(obj, props)
+    if verb == "parent_clear":
+        return _object_parent_clear(obj, props)
     raise CommandError("E_BAD_ARGS", f"unsupported object verb {verb!r}")
 
 
@@ -1901,9 +2241,21 @@ def _prefs_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 def _object_precheck(target: str, verb: str, props: dict) -> None:
     if verb == "create":
         plan.parse_mesh(props)
+    elif verb == "parent":
+        if not str(props.get("parent", "")).strip():
+            raise CommandError("E_BAD_ARGS", "object.parent needs a parent name")
+        kind = plan.parent_type(props.get("parent_type", "OBJECT"))
+        if kind == "BONE" and not str(props.get("parent_bone", "")).strip():
+            raise CommandError("E_BAD_ARGS", "parent_type BONE needs parent_bone")
+        if kind == "VERTEX":
+            plan.parent_vertices(props.get("parent_vertices"))
 
 
 def _modifier_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "apply":
+        if not str(props.get("name", "")).strip():
+            raise CommandError("E_BAD_ARGS", "modifier.apply needs a modifier name")
+        return
     if verb != "add":
         return
     kind = str(props.get("type", ""))
@@ -2030,7 +2382,10 @@ def _prefs_precheck(target: str, verb: str, props: dict) -> None:
 DOMAINS: dict[str, dict] = {
     "transform": {
         "label": "Object location, rotation and scale",
-        "verbs": {"set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3}},
+        "verbs": {
+            "set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3},
+            "apply": {"scale": Bool, "rotation": Bool, "location": Bool},
+        },
         "apply": _transform_apply,
     },
     "modifier": {
@@ -2040,6 +2395,7 @@ DOMAINS: dict[str, dict] = {
             "set": {"name": Str, "*": Any_},
             "remove": {"name": Str},
             "move": {"name": Str, "index": Int},
+            "apply": {"name": Str},
         },
         "precheck": _modifier_precheck,
         "apply": _modifier_apply,
@@ -2053,6 +2409,9 @@ DOMAINS: dict[str, dict] = {
             "rename": {"name": Str},
             "delete": {},
             "duplicate": {"collection": Str},
+            "parent": {"parent": Str, "parent_type": Str, "keep_transform": Bool,
+                       "parent_bone": Str, "parent_vertices": Any_},
+            "parent_clear": {"keep_transform": Bool},
         },
         "no_target_verbs": ("create",),
         "precheck": _object_precheck,

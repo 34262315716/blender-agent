@@ -449,6 +449,7 @@ class FakeMesh:
 
     def transform(self, matrix):
         self.vertices = [FakeVertex(matrix @ vertex.co) for vertex in self.vertices]
+        self.polygons = [FakePolygon(polygon.vertices) for polygon in self.polygons]
 
     def copy(self):
         clone = FakeMesh(self.name)
@@ -493,6 +494,7 @@ class FakeModifier:
         object.__setattr__(self, "name", name)
         object.__setattr__(self, "type", type_)
         object.__setattr__(self, "show_viewport", True)
+        object.__setattr__(self, "show_render", True)
         object.__setattr__(self, "_props", dict(MODIFIER_ATTRS.get(type_, {})))
 
     def __getattr__(self, item):
@@ -502,7 +504,7 @@ class FakeModifier:
         raise AttributeError(item)
 
     def __setattr__(self, key, value):
-        if key in ("name", "type", "show_viewport"):
+        if key in ("name", "type", "show_viewport", "show_render"):
             object.__setattr__(self, key, value)
             return
         props = object.__getattribute__(self, "_props")
@@ -980,7 +982,11 @@ class FakeObject:
         self.constraints = FakeConstraintList()
         self.material_slots = []
         self.parent = None
-        self.dimensions = Vector([1.0, 1.0, 1.0])
+        self.parent_type = "OBJECT"
+        self.parent_bone = ""
+        self.parent_vertices = [0, 0, 0]
+        self.matrix_parent_inverse = Matrix.Identity(4)
+        self._dimensions = None
         self.select = False
         self._selected = False
         self._matrix_world = None
@@ -991,12 +997,31 @@ class FakeObject:
             return self._matrix_world
         rotation = self._rotation_euler.to_matrix().to_4x4()
         scale = Matrix.Diagonal([self.scale[0], self.scale[1], self.scale[2], 1.0])
-        return Matrix.Translation(self.location) @ rotation @ scale
+        basis = Matrix.Translation(self.location) @ rotation @ scale
+        if self.parent is not None:
+            return self.parent.matrix_world @ self.matrix_parent_inverse @ basis
+        return basis
 
     @matrix_world.setter
     def matrix_world(self, value):
-        self._matrix_world = value
+        self._matrix_world = None
         self.location = list(value.translation)
+
+    @property
+    def dimensions(self):
+        if self._dimensions is not None:
+            return self._dimensions
+        vertices = getattr(self.data, "vertices", None)
+        if not vertices:
+            # Legacy fake behaviour: an object without geometry reports 1x1x1.
+            return Vector([1.0, 1.0, 1.0])
+        axes = [[float(vertex.co[axis]) for vertex in vertices] for axis in range(3)]
+        return Vector([(max(values) - min(values)) * abs(self.scale[axis])
+                       for axis, values in enumerate(axes)])
+
+    @dimensions.setter
+    def dimensions(self, value):
+        self._dimensions = Vector(value)
 
     @property
     def rotation_euler(self):
@@ -1016,6 +1041,11 @@ class FakeObject:
         clone.location = list(self.location)
         clone.rotation_euler = list(self.rotation_euler)
         clone.scale = list(self.scale)
+        clone.parent = self.parent
+        clone.parent_type = self.parent_type
+        clone.parent_bone = self.parent_bone
+        clone.parent_vertices = list(self.parent_vertices)
+        clone.matrix_parent_inverse = self.matrix_parent_inverse
         return clone
 
     def hide_get(self):
@@ -1390,10 +1420,38 @@ class FakeGreasePencil:
         self.layers = FakeGPLayers()
 
 
+def _modifier_effect(mesh, modifier):
+    """Crude but deterministic geometry growth so apply-path tests can count.
+
+    The fake cannot evaluate real modifiers; each enabled one changes the
+    vertex count in a recognisable way.
+    """
+    if modifier.type == "NODES":
+        # Geometry nodes cannot be evaluated here; the fake node groups are
+        # identity operations, matching the old new_from_object behaviour.
+        return
+    if modifier.type == "SUBSURF":
+        mesh.vertices = [FakeVertex(vertex.co) for vertex in mesh.vertices
+                         for _ in range(4)]
+    elif modifier.type == "ARRAY":
+        count = max(1, int(getattr(modifier, "count", 2)))
+        mesh.vertices = [FakeVertex(vertex.co) for vertex in mesh.vertices] * count
+    else:
+        mesh.vertices = list(mesh.vertices) + [FakeVertex([0.0, 0.0, 0.0])]
+
+
 class FakeMeshList(FakeNamedList):
     """meshes.new_from_object is how grease_pencil.to_mesh asks for geometry."""
 
     def new_from_object(self, obj, preserve_all_data_layers=False, depsgraph=None):
+        if getattr(obj, "type", "") == "MESH" and obj.data is not None:
+            mesh = FakeMesh(obj.name + "_evaluated")
+            mesh.from_pydata([list(vertex.co)[:3] for vertex in obj.data.vertices], [],
+                             [list(polygon.vertices) for polygon in obj.data.polygons])
+            for modifier in obj.modifiers:
+                if getattr(modifier, "show_viewport", True):
+                    _modifier_effect(mesh, modifier)
+            return mesh
         count = 0
         if getattr(obj, "type", "") == "GREASEPENCIL" and obj.data is not None:
             for layer in obj.data.layers:
@@ -1719,6 +1777,9 @@ class FakeOps:
             join=FakeOperator("join", (), self._join),
             modifier_apply=FakeOperator("modifier_apply", ("modifier",),
                                         self._modifier_apply),
+            transform_apply=FakeOperator("transform_apply",
+                                         ("location", "rotation", "scale"),
+                                         self._transform_apply),
         )
 
     def _save_userpref(self):
@@ -1773,11 +1834,51 @@ class FakeOps:
         obj = context.view_layer.objects.active
         if obj is None:
             raise RuntimeError("no active object")
+        if not obj.select_get():
+            raise RuntimeError("poll failed: object is not selected")
         for candidate in list(obj.modifiers):
             if candidate.name == modifier:
+                if not getattr(candidate, "show_viewport", True):
+                    raise RuntimeError("modifier is disabled")
+                if obj.data is not None:
+                    _modifier_effect(obj.data, candidate)
                 obj.modifiers.remove(candidate)
                 return {"FINISHED"}
         raise RuntimeError("modifier " + modifier + " not found")
+
+    def _transform_apply(self, location=False, rotation=False, scale=False):
+        context = sys.modules["bpy"].context
+        selected = [item for item in _DATA.objects if item.select_get()]
+        if not selected:
+            raise RuntimeError("poll failed: no selected objects")
+        for item in selected:
+            if item.data is None:
+                if location:
+                    item.location = [0.0, 0.0, 0.0]
+                if rotation:
+                    item.rotation_euler = [0.0, 0.0, 0.0]
+                if scale:
+                    item.scale = [1.0, 1.0, 1.0]
+                continue
+            matrix = Matrix.Identity(4)
+            if scale:
+                matrix = Matrix.Diagonal([item.scale[0], item.scale[1],
+                                          item.scale[2], 1.0]) @ matrix
+            if rotation:
+                matrix = item.rotation_euler.to_matrix().to_4x4() @ matrix
+            if location:
+                matrix = Matrix.Translation(list(item.location)) @ matrix
+            if getattr(item.data, "users", 1) > 1:
+                item.data = item.data.copy()
+            item.data.transform(matrix)
+            if location:
+                item.location = [0.0, 0.0, 0.0]
+            if rotation:
+                item.rotation_euler = [0.0, 0.0, 0.0]
+            if scale:
+                item.scale = [1.0, 1.0, 1.0]
+        del context
+        return {"FINISHED"}
 
     def _join(self):
         context = sys.modules["bpy"].context

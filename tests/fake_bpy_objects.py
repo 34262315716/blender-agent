@@ -581,6 +581,9 @@ def _new_from_object(self, obj, preserve_all_data_layers=False, depsgraph=None):
     """Fake of bpy.data.meshes.new_from_object for the objects we fake."""
     mesh = fake_bpy.FakeMesh(obj.name)
     type_ = getattr(obj, "type", "?")
+    if type_ == "MESH" and _ORIGINAL_NEW_FROM_OBJECT is not None:
+        # Meshes are modelled by fake_bpy itself (evaluated modifier stack).
+        return _ORIGINAL_NEW_FROM_OBJECT(self, obj, preserve_all_data_layers, depsgraph)
     if type_ == "GREASEPENCIL" and _ORIGINAL_NEW_FROM_OBJECT is not None:
         # grease_pencil.to_mesh already has a fake in fake_bpy; keep it.
         return _ORIGINAL_NEW_FROM_OBJECT(self, obj, preserve_all_data_layers, depsgraph)

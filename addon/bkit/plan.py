@@ -545,3 +545,32 @@ def coerce_like(current: Any, value: Any, name: str = "value") -> Any:
     if current is None:
         return value
     raise CommandError("E_BAD_ARGS", f"{name} is not a scalar or vector preference")
+
+
+# ------------------------------------------------------------------ parenting
+
+PARENT_TYPES = ("OBJECT", "ARMATURE", "BONE", "CURVE", "LATTICE", "VERTEX")
+
+
+def parent_type(value: Any) -> str:
+    """Normalize object parent_type; only the six supported kinds are allowed."""
+    kind = str(value if value is not None else "OBJECT").strip().upper()
+    if kind not in PARENT_TYPES:
+        raise CommandError("E_UNSUPPORTED",
+                           f"unsupported parent_type {kind!r}; use {list(PARENT_TYPES)}")
+    return kind
+
+
+def parent_vertices(value: Any, name: str = "parent_vertices") -> list[int]:
+    """Validate a vertex-parent reference: one vertex or three, non-negative."""
+    if not isinstance(value, (list, tuple)) or len(value) not in (1, 3):
+        raise CommandError("E_BAD_ARGS", f"{name} must be 1 or 3 vertex indices")
+    indices: list[int] = []
+    for index, item in enumerate(value):
+        if isinstance(item, bool) or not isinstance(item, int) or item < 0:
+            raise CommandError("E_BAD_ARGS",
+                               f"{name}[{index}] must be a non-negative integer")
+        indices.append(item)
+    if len(indices) == 1:
+        return [indices[0], 0, 0]
+    return indices
