@@ -2339,3 +2339,6 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
 
 from bkit import domains_rig as _ext_rig  # noqa: E402  (registered last, by design)
 DOMAINS.update(_ext_rig.DOMAINS)
+
+from bkit import domains_curves as _ext_curves  # noqa: E402
+DOMAINS.update(_ext_curves.DOMAINS)
