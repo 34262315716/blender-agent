@@ -82,8 +82,11 @@
 | `grease_pencil` | `create` / `add_layer` / `add_frame` / `set_stroke` / `list` / `to_mesh` | `object` / `layer` / `frame` / `points` / `radius` / `color`(vec4) / `cyclic` / `location` |
 | `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` |
 | `preferences` | `addon_enable` / `addon_disable` / `get` / `set` / `list_addons` / `theme` | `module` / `save` / `path`(点分) / `value` / `preset` |
+| `render` | `set` / `still` / `animation` / `status` / `cancel` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `film_transparent` / `fps` / `frame_start` / `frame_end` / `path` / `frame` |
+| `compositing` | `enable` / `create` / `node_add` / `node_link` / `node_set` / `node_remove` / `node_list` / `preview` | `enabled` / `name` / `replace` / `type` / `location` / `from_node` / `from_socket` / `to_node` / `to_socket` / `node_type` / `path` / `*` |
+| `stage` | `units` / `gravity` / `activate` / `list` / `frame` | `system` / `scale_length` / `length_unit` / `value` / `name` / `current` / `start` / `end` |
 
-扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。
+扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。独立模块（本轮 `domains_render.py` / `domains_compositing.py` / `domains_stage.py`）在 `domains.py` 末尾 `DOMAINS.update(...)` 注册，效果相同。
 
 ## 建模缺口补齐（2026-12-04）
 
@@ -163,9 +166,20 @@
 - 归一别名：ARRAY 的 `relative_offset` → `relative_offset_factor`（并置 `use_relative_offset`），`constant_offset` → `constant_offset_displace`（并置 `use_constant_offset`）。
 - `setattr` 抛 `TypeError/ValueError/AttributeError` 时转成 `E_BAD_ARGS`（以前是 `E_INTERNAL`），消息带属性名。
 
+### 渲染 / 合成 / 舞台（2026-12-04）
+
+- `render.set` 的 `engine` **按赋值回读**判定，不查枚举：Blender 5.3（本机 5.1.2 同样）的 `render.engine` 枚举只报 `BLENDER_EEVEE`，但赋 `CYCLES` / `BLENDER_WORKBENCH` 都能成功。别名 `EEVEE` / `WORKBENCH` 自动映射；`samples` 按当前引擎写 `cycles.samples` 或 `eevee.taa_render_samples`。
+- `render.still` / `animation` 是**同步阻塞**：临时改 `scene.render.filepath`（可带 `frame` / 帧范围），渲染完恢复。`still` 实测 64×64 Workbench 首帧约 1.5 s、后续 10 ms 级；动画按帧数线性增长。客户端自己定 socket 超时，域层不开线程。
+- `animation` 的输出命名是 Blender 原生规则：`path` 整体当前缀，再拼 4 位帧号与图片扩展名 —— `anim.png` 得到 `anim.png0001.png`（实测 5.1.2）。返回 `pattern` 说明模板，`files` / `missing` 是逐帧核对的结果。路径带 `#` 时按 `#` 替换、不再追加扩展名。
+- `render.cancel` 调 `bpy.ops.render.cancel()` 并包 `try`：这个算子在 5.1.2 上调用会报 `could not be found`，此时返回 `{"cancelled": false, "detail": ...}` 而不是抛错。同步渲染期间无法从同一线程取消，它的价值在后台/残留作业。
+- `compositing` 走 Blender 5.3 的 `scene.compositing_node_group`（5.1.2 已实测存在；`scene.node_tree` 已移除）。`create` 建 `CompositorNodeTree`、加 `Image` 输出接口，并连好 `Render Layers → Group Output` 的最小图；之后 `node_add` / `node_link` / `node_set` / `node_remove` 全走节点组数据 API，**不需要 NODE_EDITOR**。`node_set` 先找输入 socket（写 `default_value`）再找节点属性，类型不对转 `E_BAD_ARGS`。
+- `preview` 渲染当前合成结果并恢复 `use_nodes` 与输出路径。实测加一个 `CompositorNodeInvert` 后输出文件从 4317 字节变为 3647 字节，确认合成图真的被求值。
+- `stage` 补的是 `scene` 域之外的部分：`units`（`unit_settings`）、`gravity`（`value` 取绝对值放到 -Z）、`activate`（切 `window.scene`；无 window 时 `E_FORBIDDEN`）、`list`、`frame`（`frame_set` + 范围）。全部在后台可跑。
+
 ### 测试
 
-- `python -m unittest discover -s tests -p "test_*.py"` —— `tests/test_geometry_plan.py`（纯逻辑）、`tests/test_domains.py`（`tests/fake_bpy.py` 假 bpy 跑真实 domain 代码）、`tests/test_protocol.py`。
+- `python -m unittest discover -s tests -p "test_*.py"` —— `tests/test_geometry_plan.py`（纯逻辑）、`tests/test_domains.py`（`tests/fake_bpy.py` 假 bpy 跑真实 domain 代码）、`tests/test_render_compositing_stage.py`（render / compositing / stage）、`tests/test_protocol.py`。
+- `tests/blender_render_check.py` 要在真 Blender 里跑，覆盖真实渲染（still/animation）、合成节点组与场景单位/重力/帧。
 - `tests/blender_geometry_check.py` 要在真 Blender 里跑，覆盖 bmesh 拓扑操作与真实 importer（假 bpy 不覆盖）。
 
 ## 返回

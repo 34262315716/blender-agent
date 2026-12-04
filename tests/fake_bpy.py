@@ -395,6 +395,7 @@ class FakeSocket:
         self.name = name
         self.default_value = default
         self.links = []
+        self.node = None
 
 
 class FakeSocketMap(dict):
@@ -408,6 +409,8 @@ class FakeNode:
         self.inputs = FakeSocketMap(inputs or {})
         self.outputs = FakeSocketMap(outputs or {})
         self.location = [0.0, 0.0]
+        for socket in list(self.inputs.values()) + list(self.outputs.values()):
+            socket.node = self
 
 
 _NODE_RNA_TYPE = {
@@ -441,6 +444,7 @@ class FakeNodes:
 
     def remove(self, node):
         self._items.remove(node)
+        self.tree.links.remove_node(node)
 
     def __iter__(self):
         return iter(self._items)
@@ -465,15 +469,40 @@ class FakeLinks:
         self._items.append(link)
         return link
 
+    def remove_node(self, node):
+        self._items = [link for link in self._items
+                       if link.from_socket.node is not node and link.to_socket.node is not node]
+
     def __iter__(self):
         return iter(self._items)
 
 
-class FakeNodeTree:
-    def __init__(self, name):
+class FakeInterfaceSocket:
+    def __init__(self, name, in_out, socket_type):
         self.name = name
+        self.in_out = in_out
+        self.socket_type = socket_type
+
+
+class FakeInterface:
+    """The subset of NodeTreeInterface the compositor domain touches."""
+
+    def __init__(self):
+        self.items_tree = []
+
+    def new_socket(self, name, in_out="INPUT", socket_type="NodeSocket", description=""):
+        socket = FakeInterfaceSocket(name, in_out, socket_type)
+        self.items_tree.append(socket)
+        return socket
+
+
+class FakeNodeTree:
+    def __init__(self, name, type_="ShaderNodeTree"):
+        self.name = name
+        self.type = type_
         self.nodes = FakeNodes(self)
         self.links = FakeLinks()
+        self.interface = FakeInterface()
 
 
 def _node_name(type_):
@@ -482,6 +511,11 @@ def _node_name(type_):
         "OUTPUT_MATERIAL": "Material Output",
         "ShaderNodeBsdfPrincipled": "Principled BSDF",
         "ShaderNodeOutputMaterial": "Material Output",
+        "CompositorNodeRLayers": "Render Layers",
+        "CompositorNodeComposite": "Composite",
+        "CompositorNodeViewer": "Viewer",
+        "NodeGroupOutput": "Group Output",
+        "NodeGroupInput": "Group Input",
     }.get(type_, type_)
 
 
@@ -495,12 +529,18 @@ def _node_inputs(type_):
         }
     if type_ in ("OUTPUT_MATERIAL", "ShaderNodeOutputMaterial"):
         return {"Surface": FakeSocket("Surface"), "Volume": FakeSocket("Volume")}
+    if type_ in ("NodeGroupOutput", "CompositorNodeComposite"):
+        return {"Image": FakeSocket("Image"), "Alpha": FakeSocket("Alpha"),
+                "Depth": FakeSocket("Depth")}
     return {}
 
 
 def _node_outputs(type_):
     if type_ in ("BSDF_PRINCIPLED", "ShaderNodeBsdfPrincipled"):
         return {"BSDF": FakeSocket("BSDF")}
+    if type_ == "CompositorNodeRLayers":
+        return {"Image": FakeSocket("Image"), "Alpha": FakeSocket("Alpha"),
+                "Depth": FakeSocket("Depth")}
     return {}
 
 
@@ -727,14 +767,21 @@ class FakeNamedList:
 
 
 class FakeRenderSettings:
+    # The RNA enum below deliberately mirrors Blender 5.3: it only reports
+    # EEVEE, while assigning CYCLES / WORKBENCH still works.  Unknown values
+    # raise like RNA does.
+    ENGINES = ("BLENDER_EEVEE", "BLENDER_EEVEE_NEXT", "BLENDER_WORKBENCH",
+               "BLENDER_WORKBENCH_NEXT", "CYCLES")
+
     def __init__(self):
         self.engine = "BLENDER_EEVEE_NEXT"
         self.resolution_x = 1920
         self.resolution_y = 1080
         self.resolution_percentage = 100
         self.filepath = "/tmp/untitled.png"
+        self.film_transparent = False
         self.fps = 24
-        self.image_settings = types.SimpleNamespace(file_format="PNG")
+        self.image_settings = types.SimpleNamespace(file_format="PNG", color_mode="RGBA")
         self.bl_rna = types.SimpleNamespace(properties={
             "engine": types.SimpleNamespace(enum_items=[
                 types.SimpleNamespace(identifier="BLENDER_EEVEE_NEXT"),
@@ -742,6 +789,16 @@ class FakeRenderSettings:
                 types.SimpleNamespace(identifier="CYCLES"),
             ]),
         })
+
+    @property
+    def engine(self):
+        return self._engine
+
+    @engine.setter
+    def engine(self, value):
+        if value not in self.ENGINES:
+            raise TypeError("enum " + repr(value) + " not found in ('BLENDER_EEVEE', ...)")
+        self._engine = value
 
 
 class FakeScene:
@@ -757,6 +814,19 @@ class FakeScene:
         self.frame_end = 250
         self.frame_current = 1
         _DATA.collections._items.append(self.collection)
+        self.use_nodes = False
+        self.compositing_node_group = None
+        self.unit_settings = types.SimpleNamespace(system="METRIC", scale_length=1.0,
+                                                   length_unit="ADAPTIVE")
+        self.gravity = [0.0, 0.0, -9.81]
+        self.frame_start = 1
+        self.frame_end = 250
+        self.frame_current = 1
+        self.frame_set_calls = []
+
+    def frame_set(self, frame, subframe=0.0):
+        self.frame_current = int(frame)
+        self.frame_set_calls.append((frame, subframe))
 
     def sequence_editor_create(self):
         self.sequence_editor = FakeSequenceEditor()
@@ -1137,6 +1207,7 @@ class FakeData:
         self.objects = FakeObjectList()
         self.meshes = FakeMeshList(FakeMesh)
         self.materials = FakeNamedList(FakeMaterial)
+        self.node_groups = FakeNamedList(FakeNodeTree)
         self.collections = FakeNamedList(FakeCollection)
         self.worlds = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
         self.texts = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
@@ -1262,7 +1333,10 @@ class FakeOps:
             fbx=FakeOperator("fbx", ("filepath",), _export_handler),
             gltf=FakeOperator("gltf", ("filepath",), _export_handler),
         )
-        self.render = types.SimpleNamespace(render=self._render)
+        self.render = types.SimpleNamespace(
+            render=FakeOperator("render", ("write_still", "animation"), self._render),
+            cancel=FakeOperator("cancel", (), lambda **kwargs: {"FINISHED"}),
+        )
         self.screen = types.SimpleNamespace(
             screenshot_area=FakeOperator("screenshot_area", ("filepath",),
                                          self._screenshot_area))
@@ -1316,11 +1390,31 @@ class FakeOps:
         _DATA.is_dirty = False
         return {"FINISHED"}
 
-    def _render(self, write_still=False):
-        path = _DATA.scenes[0].render.filepath
-        with open(path, "wb") as stream:
-            stream.write(b"\x89PNG\r\n\x1a\nfake")
+    def _render(self, write_still=False, animation=False):
+        scene = _DATA.scenes[0]
+        path = scene.render.filepath
+        targets = []
+        if animation:
+            for frame in range(scene.frame_start, scene.frame_end + 1):
+                targets.append(_animation_frame_path(path, frame))
+        else:
+            targets.append(path)
+        for target in targets:
+            with open(target, "wb") as stream:
+                stream.write(b"\x89PNG\r\n\x1a\nfake")
         return {"FINISHED"}
+
+
+def _animation_frame_path(path, frame):
+    """Mirror Blender 5.1: the filepath is a prefix, then frame and extension.
+
+    Measured on the real build: filepath '.../anim.png' produces
+    '.../anim.png0001.png'.  A '#' template is substituted in place.
+    """
+    if "#" in path:
+        digits = path.count("#")
+        return path.replace("#" * digits, str(frame).zfill(digits), 1)
+    return path + f"{frame:04d}.png"
 
 
 # -------------------------------------------------------------------- bpy.app
@@ -1446,9 +1540,26 @@ def reset_scene():
         _DATA.workspaces.remove(workspace)
     for scene in list(_DATA.scenes)[1:]:
         _DATA.scenes.remove(scene)
-    _DATA.scenes[0].camera = None
-    _DATA.scenes[0].sequence_editor = None
-    _DATA.scenes[0].frame_current = 1
+    scene = _DATA.scenes[0]
+    scene.camera = None
+    scene.sequence_editor = None
+    scene.use_nodes = False
+    scene.compositing_node_group = None
+    scene.unit_settings = types.SimpleNamespace(system="METRIC", scale_length=1.0,
+                                                length_unit="ADAPTIVE")
+    scene.gravity = [0.0, 0.0, -9.81]
+    scene.frame_start = 1
+    scene.frame_end = 250
+    scene.frame_current = 1
+    scene.frame_set_calls = []
+    for group in list(_DATA.node_groups):
+        _DATA.node_groups.remove(group)
     _DATA.filepath = ""
     _DATA.is_dirty = False
-    _DATA.scenes[0].render = FakeRenderSettings()
+    scene.render = FakeRenderSettings()
+    installed = sys.modules.get("bpy")
+    if installed is not None:
+        installed.context.scene = scene
+        window = getattr(installed.context, "window", None)
+        if window is not None and hasattr(window, "scene"):
+            window.scene = scene
