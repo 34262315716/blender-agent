@@ -339,6 +339,11 @@ def _apply_modifier(obj: Any, modifier: Any) -> dict:
         warning = (f"modifier {modifier.name!r} is hidden in the viewport; "
                    "its render settings were used")
     before = {"verts": len(obj.data.vertices), "faces": len(obj.data.polygons)}
+    # The modifier datablock is freed by the apply, so every read of it has to
+    # happen before the call: touching .name afterwards raises UnicodeDecodeError
+    # on real Blender (the RNA pointer is dangling).
+    modifier_name = modifier.name
+    modifier_type = modifier.type
     view_layer = bpy.context.view_layer
     snapshot = _selection_snapshot(view_layer)
     method = "operator"
@@ -347,10 +352,10 @@ def _apply_modifier(obj: Any, modifier: Any) -> dict:
             item.select_set(False)
         obj.select_set(True)
         view_layer.objects.active = obj
-        result = bpy.ops.object.modifier_apply(modifier=modifier.name)
+        result = bpy.ops.object.modifier_apply(modifier=modifier_name)
         if "FINISHED" not in result:
             raise RuntimeError(f"operator returned {sorted(result)}")
-        if any(item.name == modifier.name for item in obj.modifiers):
+        if any(item.name == modifier_name for item in obj.modifiers):
             raise RuntimeError("modifier stayed on the stack")
     except Exception as exc:  # noqa: BLE001 - context/poll problems fall back
         method = "data"
@@ -360,8 +365,8 @@ def _apply_modifier(obj: Any, modifier: Any) -> dict:
     after = {"verts": len(obj.data.vertices), "faces": len(obj.data.polygons)}
     result = {
         "applied": True,
-        "name": modifier.name,
-        "type": modifier.type,
+        "name": modifier_name,
+        "type": modifier_type,
         "verts_before": before["verts"],
         "verts_after": after["verts"],
         "faces_before": before["faces"],
