@@ -2720,3 +2720,8 @@ DOMAINS.update(_ext_meshx.DOMAINS)
 # curve branch: curve / text / metaball / volume / point cloud / hair curves
 from bkit import domains_curves as _ext_curves
 DOMAINS.update(_ext_curves.DOMAINS)
+
+# mesh editing layer: selection sets, delete, fill/grid_fill/bridge, local
+# vertex transform and merge semantics on the existing mesh domain
+from bkit import domains_mesh_editing as _ext_mesh_editing
+_ext_mesh_editing.install(DOMAINS["mesh"])

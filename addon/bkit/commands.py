@@ -8,7 +8,7 @@ import bpy
 
 import json
 
-from bkit import domains, plan, txn
+from bkit import domains, domains_mesh_editing, plan, txn
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -109,6 +109,29 @@ def cmd_query(args: dict) -> dict:
                 for m in obj.modifiers
             ],
         }
+    if target == "object" and what in ("neighbors", "loops", "connected", "path"):
+        # Topology adjacency: one bmesh-free graph is built per call, so a
+        # 100k-face mesh is scanned once instead of once per element.
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        props = args.get("props") or {}
+        if not isinstance(props, dict):
+            raise CommandError("E_BAD_ARGS", "props must be an object")
+        return domains_mesh_editing.query(_object(name), what, props)
+    if target == "object" and what == "geometry":
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        limit = args.get("limit", 200)
+        offset = args.get("offset", 0)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise CommandError("E_BAD_ARGS", "limit must be a positive integer")
+        if limit > 5000:
+            raise CommandError("E_BAD_ARGS", "limit must be at most 5000")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise CommandError("E_BAD_ARGS", "offset must be a non-negative integer")
+        return domains_mesh_editing.element_geometry(_object(name), "both", limit, offset)
     if target == "object" and what in ("faces", "edges"):
         # Index listing for the selection sets that mesh.extrude/inset/bevel
         # take; without it a caller cannot name the part it wants to edit.
@@ -126,6 +149,11 @@ def cmd_query(args: dict) -> dict:
             raise CommandError("E_BAD_ARGS", "limit must be at most 5000")
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             raise CommandError("E_BAD_ARGS", "offset must be a non-negative integer")
+        props = args.get("props") or {}
+        if not isinstance(props, dict):
+            raise CommandError("E_BAD_ARGS", "props must be an object")
+        if props.get("geometry"):
+            return domains_mesh_editing.element_geometry(obj, what, limit, offset)
         elements = obj.data.polygons if what == "faces" else obj.data.edges
         total = len(elements)
         items = []

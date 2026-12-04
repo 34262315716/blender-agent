@@ -1,0 +1,808 @@
+"""Mesh editing layer for the shared mesh domain.
+
+The original mesh domain only had extrude / bevel / inset / triangulate. This
+module adds the half of modelling that is about selecting, deleting, closing
+and welding: selection sets, element deletion, face generation (fill /
+grid fill / bridge), local vertex transforms and merge semantics, plus the
+topology queries that bkit_query dispatches here.
+
+Design notes
+------------
+* Element indices are the ones bkit_query hands out (mesh datablock order).
+* Verbs read and write obj.data through bmesh and commit with to_mesh; a failed
+  verb frees its bmesh without touching the mesh.
+* grid_fill is hand-written (bmesh's grid_fill refused the 6-edge probe fill);
+  fill and bridge use bmesh.ops.holes_fill / bmesh.ops.bridge_loops.
+* Merge is deliberately separate from delete: delete removes elements, merge
+  welds them into one (CENTER / CURSOR / COLLAPSE / DISTANCE).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+from typing import Any
+
+import bmesh
+import bpy
+from mathutils import Vector
+
+from bkit.protocol import CommandError
+
+Str = "str"
+Int = "int"
+Float = "float"
+Bool = "bool"
+Vec3 = "vec3"
+Any_ = "any"
+
+VERBS: dict[str, dict] = {
+    "select": {"verts": Any_, "edges": Any_, "faces": Any_, "mode": Str},
+    "delete": {"kind": Str, "indices": Any_, "context": Str},
+    "fill": {"edges": Any_},
+    "grid_fill": {"edges": Any_, "span": Int, "offset": Int, "simple_blend": Bool},
+    "bridge": {"edges_a": Any_, "edges_b": Any_, "segments": Int},
+    "transform": {"verts": Any_, "matrix": Any_},
+    "merge": {"mode": Str, "verts": Any_, "distance": Float},
+}
+
+SELECT_MODES = ("SET", "ADD", "SUB", "ALL", "NONE", "INVERT")
+DELETE_KINDS = ("VERT", "EDGE", "FACE")
+DELETE_CONTEXTS = ("ONLY", "FACES", "EDGES_VERTS")
+DELETE_BM_CONTEXT = {
+    ("VERT", "ONLY"): "VERTS",
+    ("VERT", "FACES"): "VERTS",
+    ("VERT", "EDGES_VERTS"): "VERTS",
+    ("EDGE", "ONLY"): "EDGES",
+    ("EDGE", "FACES"): "EDGES_FACES",
+    ("EDGE", "EDGES_VERTS"): "EDGES_FACES",
+    ("FACE", "ONLY"): "FACES_ONLY",
+    ("FACE", "FACES"): "FACES",
+    ("FACE", "EDGES_VERTS"): "FACES",
+}
+MERGE_MODES = ("CENTER", "CURSOR", "COLLAPSE", "DISTANCE")
+
+
+# --------------------------------------------------------------------- basics
+
+
+def _mesh(obj: Any) -> Any:
+    if getattr(obj, "type", "") != "MESH" or getattr(obj, "data", None) is None:
+        name = getattr(obj, "name", "?")
+        raise CommandError("E_BAD_ARGS", f"{name!r} is not a MESH")
+    return obj.data
+
+
+def _mesh_name(obj: Any) -> str:
+    return str(getattr(obj, "name", "?"))
+
+
+def _indices(value: Any, total: int, name: str, allow_empty: bool = False) -> list[int]:
+    if value is None:
+        if allow_empty:
+            return []
+        raise CommandError("E_BAD_ARGS", f"{name} is required (a list of element indices)")
+    if not isinstance(value, (list, tuple)):
+        raise CommandError("E_BAD_ARGS", f"{name} must be a list of indices")
+    picked: list[int] = []
+    seen: set[int] = set()
+    for position, raw in enumerate(value):
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise CommandError("E_BAD_ARGS", f"{name}[{position}] must be an integer index")
+        if raw < 0 or raw >= total:
+            raise CommandError(
+                "E_BAD_ARGS", f"{name}[{position}] = {raw} is outside 0..{total - 1}")
+        if raw not in seen:
+            seen.add(raw)
+            picked.append(raw)
+    if not picked and not allow_empty:
+        raise CommandError("E_BAD_ARGS", f"{name} must not be empty")
+    return picked
+
+
+def _single_index(value: Any, total: int, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CommandError("E_BAD_ARGS", f"{name} must be an integer index")
+    if value < 0 or value >= total:
+        raise CommandError("E_BAD_ARGS", f"{name} = {value} is outside 0..{total - 1}")
+    return value
+
+
+def _counts(mesh: Any) -> dict:
+    return {"verts": len(mesh.vertices), "edges": len(mesh.edges),
+            "faces": len(mesh.polygons)}
+
+
+def _co(value: Any) -> tuple[float, float, float]:
+    co = getattr(value, "co", None)
+    if co is None:
+        co = value
+    return (float(co[0]), float(co[1]), float(co[2]))
+
+
+@contextlib.contextmanager
+def _bmesh(obj: Any):
+    mesh = bmesh.new()
+    try:
+        mesh.from_mesh(obj.data)
+        mesh.verts.ensure_lookup_table()
+        mesh.edges.ensure_lookup_table()
+        mesh.faces.ensure_lookup_table()
+        yield mesh
+        mesh.to_mesh(obj.data)
+    finally:
+        mesh.free()
+    obj.data.update()
+
+
+def _edge_verts(bmesh_mesh: Any, edge: Any) -> tuple[int, int]:
+    verts = getattr(edge, "verts", None)
+    if verts is None:  # fake bmesh keeps plain (a, b) tuples
+        return int(edge[0]), int(edge[1])
+    bmesh_mesh.verts.index_update()
+    return int(verts[0].index), int(verts[1].index)
+
+
+# ------------------------------------------------------------------ selection
+
+
+def _select(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    mode = str(props.get("mode", "SET")).upper()
+    if mode not in SELECT_MODES:
+        raise CommandError("E_BAD_ARGS",
+                           f"select mode must be one of {list(SELECT_MODES)}, not {mode!r}")
+    verts = _indices(props.get("verts"), len(mesh.vertices), "verts", allow_empty=True)
+    edges = _indices(props.get("edges"), len(mesh.edges), "edges", allow_empty=True)
+    faces = _indices(props.get("faces"), len(mesh.polygons), "faces", allow_empty=True)
+
+    collections = (("verts", list(mesh.vertices), verts),
+                   ("edges", list(mesh.edges), edges),
+                   ("faces", list(mesh.polygons), faces))
+    if mode == "ALL":
+        for _, items, _ in collections:
+            for item in items:
+                item.select = True
+    elif mode == "NONE":
+        for _, items, _ in collections:
+            for item in items:
+                item.select = False
+    elif mode == "INVERT":
+        for _, items, _ in collections:
+            for item in items:
+                item.select = not bool(getattr(item, "select", False))
+    elif mode == "SUB":
+        for _, items, picked in collections:
+            for index in picked:
+                items[index].select = False
+    else:  # SET clears everything first; ADD only turns the given indices on
+        if mode == "SET":
+            for _, items, _ in collections:
+                for item in items:
+                    item.select = False
+        for _, items, picked in collections:
+            for index in picked:
+                items[index].select = True
+    mesh.update()
+    selected = {"verts": sum(1 for item in mesh.vertices if getattr(item, "select", False)),
+                "edges": sum(1 for item in mesh.edges if getattr(item, "select", False)),
+                "faces": sum(1 for item in mesh.polygons if getattr(item, "select", False))}
+    return {"object": _mesh_name(obj), "mode": mode, "selected": selected,
+            "total": _counts(mesh),
+            "selected_verts": selected["verts"], "selected_edges": selected["edges"],
+            "selected_faces": selected["faces"],
+            "total_verts": len(mesh.vertices), "total_edges": len(mesh.edges),
+            "total_faces": len(mesh.polygons)}
+
+
+# -------------------------------------------------------------------- deletion
+
+
+def _delete(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    kind = str(props.get("kind", "FACE")).upper()
+    context = str(props.get("context", "ONLY")).upper()
+    if kind not in DELETE_KINDS:
+        raise CommandError("E_BAD_ARGS",
+                           f"delete kind must be one of {list(DELETE_KINDS)}, not {kind!r}")
+    if context not in DELETE_CONTEXTS:
+        raise CommandError("E_BAD_ARGS",
+                           f"delete context must be one of {list(DELETE_CONTEXTS)}, "
+                           f"not {context!r}")
+    bm_context = DELETE_BM_CONTEXT[(kind, context)]
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        collection = {"VERT": bm.verts, "EDGE": bm.edges, "FACE": bm.faces}[kind]
+        indices = _indices(props.get("indices"), len(collection), "indices")
+        geom = [collection[index] for index in indices]
+        bmesh.ops.delete(bm, geom=geom, context=bm_context)
+    return {"object": _mesh_name(obj), "kind": kind, "context": context,
+            "blender_context": bm_context, "deleted": len(indices),
+            "before": before, "after": _counts(obj.data)}
+
+
+# ------------------------------------------------------------ face generation
+
+
+def _order_cycle(bm: Any, edges: list[Any]) -> list[int]:
+    """Order a selection of edges into one closed vertex cycle."""
+    pairs = [_edge_verts(bm, edge) for edge in edges]
+    if len(pairs) < 3:
+        raise CommandError("E_BAD_ARGS",
+                           "at least three edges are needed to enclose a face")
+    adjacency: dict[int, list[int]] = {}
+    for a, b in pairs:
+        adjacency.setdefault(a, []).append(b)
+        adjacency.setdefault(b, []).append(a)
+    if len(adjacency) != len(pairs):
+        raise CommandError("E_BAD_ARGS",
+                           "edges must form a single closed loop (each vertex used twice)")
+    for vertex, neighbours in adjacency.items():
+        if len(neighbours) != 2:
+            raise CommandError(
+                "E_BAD_ARGS",
+                f"vertex {vertex} touches {len(neighbours)} of the given edges; "
+                "the selection must be one closed loop")
+    start = pairs[0][0]
+    cycle = [start]
+    previous = None
+    current = start
+    for _ in range(len(pairs) + 1):
+        options = [item for item in adjacency[current] if item != previous]
+        if not options:
+            break
+        following = options[0]
+        if following == start:
+            break
+        cycle.append(following)
+        previous, current = current, following
+    if len(cycle) != len(pairs):
+        raise CommandError("E_BAD_ARGS", "edges do not form one closed cycle")
+    return cycle
+
+
+def _lerp_vert(bm: Any, first: Any, second: Any, factor: float) -> Any:
+    a = _co(first)
+    b = _co(second)
+    co = tuple(a[axis] + (b[axis] - a[axis]) * factor for axis in range(3))
+    return bm.verts.new(co)
+
+
+def _fill(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        edges = props.get("edges")
+        if edges:
+            geom = [bm.edges[index] for index in
+                    _indices(edges, len(bm.edges), "edges")]
+        else:
+            geom = [edge for edge in bm.edges
+                    if getattr(edge, "is_boundary", False)]
+        if not geom:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "no boundary edges to fill; pass edges=[...] for a closed loop")
+        result = bmesh.ops.holes_fill(bm, edges=geom, sides=0) or {}
+        created = len(result.get("faces") or [])
+        if not created:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "bmesh.ops.holes_fill created no face; edges must be one closed "
+                "boundary loop")
+    return {"object": _mesh_name(obj), "filled": created,
+            "before": before, "after": _counts(obj.data)}
+
+
+def _grid_fill(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    edges = props.get("edges")
+    span = props.get("span", 1)
+    offset = props.get("offset", 0)
+    if isinstance(span, bool) or not isinstance(span, int) or not 1 <= span <= 64:
+        raise CommandError("E_BAD_ARGS", "grid_fill span must be an integer between 1 and 64")
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise CommandError("E_BAD_ARGS", "grid_fill offset must be a non-negative integer")
+    simple = props.get("simple_blend", False)
+    if not isinstance(simple, bool):
+        raise CommandError("E_BAD_ARGS", "grid_fill simple_blend must be a boolean")
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        picked = _indices(edges, len(bm.edges), "edges")
+        cycle = _order_cycle(bm, [bm.edges[index] for index in picked])
+        if len(cycle) % 2:
+            raise CommandError(
+                "E_BAD_ARGS",
+                f"grid_fill needs an even number of edges, got {len(cycle)}; "
+                "odd selections cannot be paired into a grid")
+        if offset >= len(cycle):
+            raise CommandError(
+                "E_BAD_ARGS", f"grid_fill offset {offset} must be below {len(cycle)}")
+        if offset:
+            cycle = cycle[offset:] + cycle[:offset]
+        half = len(cycle) // 2
+        first_rail = cycle[:half]
+        second_rail = list(reversed(cycle[half:]))
+
+        # Materialise the rail vertices before adding new ones: bm.verts[index]
+        # needs a fresh lookup table as soon as verts.new() runs.
+        first = [bm.verts[index] for index in first_rail]
+        second = [bm.verts[index] for index in second_rail]
+        rows = [first]
+        for step in range(1, span):
+            factor = step / float(span)
+            rows.append([_lerp_vert(bm, first[index], second[index], factor)
+                         for index in range(half)])
+        rows.append(second)
+        created = []
+        for row in range(len(rows) - 1):
+            for column in range(half - 1):
+                face = bm.faces.new([rows[row][column], rows[row][column + 1],
+                                     rows[row + 1][column + 1], rows[row + 1][column]])
+                created.append(face)
+    return {"object": _mesh_name(obj), "created": len(created),
+            "span": span, "offset": offset, "simple_blend": simple,
+            "before": before, "after": _counts(obj.data)}
+
+
+def _bridge(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    segments = props.get("segments", 0)
+    if isinstance(segments, bool) or not isinstance(segments, int) or not 0 <= segments <= 64:
+        raise CommandError("E_BAD_ARGS", "bridge segments must be an integer between 0 and 64")
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        first = _indices(props.get("edges_a"), len(bm.edges), "edges_a")
+        second = _indices(props.get("edges_b"), len(bm.edges), "edges_b")
+        overlap = set(first) & set(second)
+        if overlap:
+            raise CommandError("E_BAD_ARGS",
+                               f"edges_a and edges_b overlap at {sorted(overlap)}")
+        loop_a = [bm.edges[index] for index in first]
+        loop_b = [bm.edges[index] for index in second]
+        cycle_a = _order_cycle(bm, loop_a)
+        cycle_b = _order_cycle(bm, loop_b)
+        if segments:
+            if len(cycle_a) != len(cycle_b):
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    "bridge segments>0 needs two loops with the same number of "
+                    f"vertices ({len(cycle_a)} vs {len(cycle_b)})")
+            count = len(cycle_a)
+            # Same lookup-table rule as grid_fill: capture the loop verts first.
+            first_loop = [bm.verts[index] for index in cycle_a]
+            second_loop = [bm.verts[index] for index in cycle_b]
+            rows = [first_loop]
+            for step in range(1, segments):
+                factor = step / float(segments)
+                rows.append([_lerp_vert(bm, first_loop[index],
+                                        second_loop[index], factor)
+                             for index in range(count)])
+            rows.append(second_loop)
+            created = []
+            for row in range(len(rows) - 1):
+                for column in range(count):
+                    following = (column + 1) % count
+                    created.append(bm.faces.new([rows[row][column],
+                                                 rows[row][following],
+                                                 rows[row + 1][following],
+                                                 rows[row + 1][column]]))
+        else:
+            result = bmesh.ops.bridge_loops(bm, edges=loop_a + loop_b) or {}
+            created = list(result.get("faces") or [])
+            if not created:
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    "bmesh.ops.bridge_loops created no faces; edges_a and edges_b "
+                    "must be two separate closed loops (non-manifold edges have no "
+                    "two-sided pairing)")
+    return {"object": _mesh_name(obj), "created": len(created), "segments": segments,
+            "loop_a": len(cycle_a), "loop_b": len(cycle_b),
+            "before": before, "after": _counts(obj.data)}
+
+
+# ------------------------------------------------------------------- transform
+
+
+def _matrix(values: Any) -> list[list[float]]:
+    if not isinstance(values, (list, tuple)):
+        raise CommandError("E_BAD_ARGS", "matrix must be a 4x4 nested list or 16 numbers")
+    if len(values) == 16 and all(isinstance(item, (int, float)) and not isinstance(item, bool)
+                                 for item in values):
+        rows = [list(values[index * 4:index * 4 + 4]) for index in range(4)]
+    elif len(values) == 4 and all(isinstance(row, (list, tuple)) and len(row) == 4
+                                  for row in values):
+        rows = [list(row) for row in values]
+    else:
+        raise CommandError("E_BAD_ARGS", "matrix must be 4 rows of 4 numbers")
+    for row in rows:
+        for item in row:
+            if isinstance(item, bool) or not isinstance(item, (int, float)):
+                raise CommandError("E_BAD_ARGS", "matrix entries must be numbers")
+    return [[float(item) for item in row] for row in rows]
+
+
+def _transform(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    rows = _matrix(props.get("matrix"))
+    picked = props.get("verts")
+    if picked is None:
+        indices = list(range(len(mesh.vertices)))
+    else:
+        indices = _indices(picked, len(mesh.vertices), "verts", allow_empty=False)
+    if not indices:
+        raise CommandError("E_BAD_ARGS", "no vertices to transform")
+    for index in indices:
+        vertex = mesh.vertices[index]
+        x, y, z = _co(vertex)
+        mesh.vertices[index].co = (
+            rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
+            rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
+            rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
+        )
+    mesh.update()
+    return {"object": _mesh_name(obj), "moved": len(indices),
+            "total_verts": len(mesh.vertices)}
+
+
+# ----------------------------------------------------------------------- merge
+
+
+def _merge(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    mode = str(props.get("mode", "CENTER")).upper()
+    if mode not in MERGE_MODES:
+        raise CommandError("E_BAD_ARGS",
+                           f"merge mode must be one of {list(MERGE_MODES)}, not {mode!r}")
+    before = _counts(mesh)
+    if mode == "DISTANCE":
+        distance = props.get("distance", 0.0001)
+        if isinstance(distance, bool) or not isinstance(distance, (int, float)) or distance <= 0:
+            raise CommandError("E_BAD_ARGS", "merge distance must be a positive number")
+        with _bmesh(obj) as bm:
+            bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=float(distance))
+        return {"object": _mesh_name(obj), "mode": mode, "distance": float(distance),
+                "before": before, "after": _counts(obj.data)}
+
+    picked = props.get("verts")
+    if picked is None:
+        indices = [index for index, vertex in enumerate(mesh.vertices)
+                   if getattr(vertex, "select", False)]
+        if not indices:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "merge needs verts=[...] or vertices selected in the mesh; "
+                "merge welds elements and is not the same as delete")
+    else:
+        indices = _indices(picked, len(mesh.vertices), "verts")
+    merge_target = None
+    with _bmesh(obj) as bm:
+        verts = [bm.verts[index] for index in indices]
+        if mode == "CENTER":
+            center = tuple(sum(_co(vert)[axis] for vert in verts) / len(verts)
+                           for axis in range(3))
+            bmesh.ops.pointmerge(bm, verts=verts, merge_co=center)
+            merge_target = center
+        elif mode == "CURSOR":
+            cursor = Vector(bpy.context.scene.cursor.location)
+            merge_target = tuple(obj.matrix_world.inverted() @ cursor)
+            bmesh.ops.pointmerge(bm, verts=verts, merge_co=merge_target)
+        else:  # COLLAPSE
+            wanted = set(indices)
+            edges = [edge for edge in bm.edges
+                     if set(_edge_verts(bm, edge)) <= wanted]
+            if not edges:
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    "collapse needs edges whose both vertices are in verts")
+            bmesh.ops.collapse(bm, edges=edges, uvs=False)
+    return {"object": _mesh_name(obj), "mode": mode, "marked": len(indices),
+            "merge_target": list(merge_target) if merge_target is not None else None,
+            "before": before, "after": _counts(obj.data)}
+
+
+# ------------------------------------------------------------------ topology
+
+
+class Topology:
+    """One adjacency graph per query call (built with foreach_get when present)."""
+
+    def __init__(self, mesh: Any):
+        self.mesh = mesh
+        self.vertex_count = len(mesh.vertices)
+        self.edge_count = len(mesh.edges)
+        self.face_count = len(mesh.polygons)
+        self.edge_verts = self._read_edges(mesh)
+        self.face_verts = self._read_faces(mesh)
+        self.v_edges: list[list[int]] = [[] for _ in range(self.vertex_count)]
+        self.lookup: dict[tuple[int, int], int] = {}
+        for index, (a, b) in enumerate(self.edge_verts):
+            self.v_edges[a].append(index)
+            self.v_edges[b].append(index)
+            self.lookup[(a, b) if a < b else (b, a)] = index
+        self.edge_faces: list[list[int]] = [[] for _ in range(self.edge_count)]
+        self.face_edges: list[list[int]] = []
+        self.v_faces: list[list[int]] = [[] for _ in range(self.vertex_count)]
+        for face_index, verts in enumerate(self.face_verts):
+            keys = []
+            count = len(verts)
+            for position in range(count):
+                a = verts[position]
+                b = verts[(position + 1) % count]
+                edge_index = self.lookup.get((a, b) if a < b else (b, a))
+                if edge_index is None:
+                    continue
+                keys.append(edge_index)
+                self.edge_faces[edge_index].append(face_index)
+            self.face_edges.append(keys)
+            for vertex in verts:
+                self.v_faces[vertex].append(face_index)
+
+    @staticmethod
+    def _read_edges(mesh: Any) -> list[tuple[int, int]]:
+        total = len(mesh.edges)
+        try:
+            raw = [0] * (total * 2)
+            mesh.edges.foreach_get("vertices", raw)
+            return [(int(raw[index * 2]), int(raw[index * 2 + 1]))
+                    for index in range(total)]
+        except (AttributeError, TypeError):
+            return [tuple(int(item) for item in edge.vertices) for edge in mesh.edges]
+
+    @staticmethod
+    def _read_faces(mesh: Any) -> list[list[int]]:
+        total = len(mesh.polygons)
+        try:
+            starts = [0] * total
+            lengths = [0] * total
+            mesh.polygons.foreach_get("loop_start", starts)
+            mesh.polygons.foreach_get("loop_total", lengths)
+            loops = [0] * len(mesh.loops)
+            mesh.loops.foreach_get("vertex_index", loops)
+            return [[int(item) for item in loops[starts[index]:starts[index] + lengths[index]]]
+                    for index in range(total)]
+        except (AttributeError, TypeError):
+            return [[int(item) for item in polygon.vertices] for polygon in mesh.polygons]
+
+
+def _edge_loop(topology: Topology, start: int) -> list[int]:
+    """Follow the straight continuation through valence-four vertices."""
+    loop = [start]
+    seen = {start}
+    for first_vertex in topology.edge_verts[start]:
+        current_edge = start
+        current_vertex = first_vertex
+        for _ in range(topology.edge_count + 1):
+            candidates = [edge for edge in topology.v_edges[current_vertex]
+                          if edge != current_edge]
+            straight = [edge for edge in candidates
+                        if not (set(topology.edge_faces[edge])
+                                & set(topology.edge_faces[current_edge]))]
+            if len(straight) != 1:
+                break
+            following = straight[0]
+            if following in seen:
+                break
+            loop.append(following)
+            seen.add(following)
+            a, b = topology.edge_verts[following]
+            current_vertex = b if a == current_vertex else a
+            current_edge = following
+    return loop
+
+
+def _neighbors(topology: Topology, props: dict) -> dict:
+    element = str(props.get("element", "vert")).lower()
+    if element == "vert":
+        index = _single_index(props.get("index"), topology.vertex_count, "index")
+        return {"element": "vert", "index": index,
+                "verts": sorted({other for edge in topology.v_edges[index]
+                                 for other in topology.edge_verts[edge]
+                                 if other != index}),
+                "edges": sorted(topology.v_edges[index]),
+                "faces": sorted(topology.v_faces[index])}
+    if element == "edge":
+        index = _single_index(props.get("index"), topology.edge_count, "index")
+        a, b = topology.edge_verts[index]
+        sharing = {edge for vertex in (a, b) for edge in topology.v_edges[vertex]}
+        sharing.discard(index)
+        return {"element": "edge", "index": index, "verts": [a, b],
+                "edges": sorted(sharing),
+                "faces": sorted(topology.edge_faces[index])}
+    if element == "face":
+        index = _single_index(props.get("index"), topology.face_count, "index")
+        sharing = {other for edge in topology.face_edges[index]
+                   for other in topology.edge_faces[edge]}
+        sharing.discard(index)
+        return {"element": "face", "index": index,
+                "verts": list(topology.face_verts[index]),
+                "edges": list(topology.face_edges[index]),
+                "faces": sorted(sharing)}
+    raise CommandError("E_BAD_ARGS", "neighbors element must be vert, edge or face")
+
+
+def _connected(topology: Topology) -> dict:
+    seen = [False] * topology.vertex_count
+    components = []
+    for start in range(topology.vertex_count):
+        if seen[start]:
+            continue
+        stack = [start]
+        seen[start] = True
+        group = []
+        while stack:
+            vertex = stack.pop()
+            group.append(vertex)
+            for edge in topology.v_edges[vertex]:
+                a, b = topology.edge_verts[edge]
+                other = b if a == vertex else a
+                if not seen[other]:
+                    seen[other] = True
+                    stack.append(other)
+        group.sort()
+        faces = sorted({face for vertex in group for face in topology.v_faces[vertex]})
+        components.append({"verts": group, "faces": faces})
+    return {"count": len(components), "components": components}
+
+
+def _path(topology: Topology, props: dict) -> dict:
+    start = _single_index(props.get("from"), topology.vertex_count, "from")
+    end = _single_index(props.get("to"), topology.vertex_count, "to")
+    if start == end:
+        return {"from": start, "to": end, "verts": [start], "edges": [], "length": 0}
+    previous: dict[int, int] = {start: -1}
+    queue = [start]
+    head = 0
+    while head < len(queue):
+        vertex = queue[head]
+        head += 1
+        for edge in topology.v_edges[vertex]:
+            a, b = topology.edge_verts[edge]
+            other = b if a == vertex else a
+            if other not in previous:
+                previous[other] = vertex
+                queue.append(other)
+            if other == end:
+                head = len(queue)
+                break
+        if end in previous:
+            break
+    if end not in previous:
+        raise CommandError("E_NOT_FOUND",
+                           f"no edge path between vertices {start} and {end}")
+    verts = [end]
+    while verts[-1] != start:
+        verts.append(previous[verts[-1]])
+    verts.reverse()
+    edges = []
+    for index in range(len(verts) - 1):
+        a, b = verts[index], verts[index + 1]
+        edge_index = topology.lookup.get((a, b) if a < b else (b, a))
+        if edge_index is not None:
+            edges.append(edge_index)
+    return {"from": start, "to": end, "verts": verts, "edges": edges,
+            "length": len(edges)}
+
+
+def _face_geometry(mesh: Any, index: int) -> dict:
+    polygon = mesh.polygons[index]
+    verts = [_co(mesh.vertices[int(vertex)]) for vertex in polygon.vertices]
+    center = getattr(polygon, "center", None)
+    normal = getattr(polygon, "normal", None)
+    area = getattr(polygon, "area", None)
+    if center is None or normal is None or area is None:
+        count = len(verts)
+        cx = sum(vertex[0] for vertex in verts) / count
+        cy = sum(vertex[1] for vertex in verts) / count
+        cz = sum(vertex[2] for vertex in verts) / count
+        nx = ny = nz = 0.0
+        for position in range(count):
+            a = verts[position]
+            b = verts[(position + 1) % count]
+            nx += (a[1] - b[1]) * (a[2] + b[2])
+            ny += (a[2] - b[2]) * (a[0] + b[0])
+            nz += (a[0] - b[0]) * (a[1] + b[1])
+        length = math.sqrt(nx * nx + ny * ny + nz * nz)
+        if length > 1e-12:
+            nx, ny, nz = nx / length, ny / length, nz / length
+            area = length / 2.0
+        else:
+            area = 0.0
+        center = (cx, cy, cz)
+        normal = (nx, ny, nz)
+    return {"index": index, "vertices": [int(vertex) for vertex in polygon.vertices],
+            "center": [round(float(item), 6) for item in center],
+            "normal": [round(float(item), 6) for item in normal],
+            "area": round(float(area), 9)}
+
+
+def _edge_geometry(mesh: Any, index: int) -> dict:
+    edge = mesh.edges[index]
+    a = _co(mesh.vertices[int(edge.vertices[0])])
+    b = _co(mesh.vertices[int(edge.vertices[1])])
+    length = math.sqrt(sum((b[axis] - a[axis]) ** 2 for axis in range(3)))
+    return {"index": index, "vertices": [int(edge.vertices[0]), int(edge.vertices[1])],
+            "length": round(length, 9)}
+
+
+def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> dict:
+    mesh = _mesh(obj)
+    collections = {"faces": mesh.polygons, "edges": mesh.edges}
+    names = ["faces", "edges"] if what == "both" else [what]
+    if any(name not in collections for name in names):
+        raise CommandError("E_BAD_ARGS", f"unsupported geometry query {what!r}")
+    total = sum(len(collections[name]) for name in names)
+    result = {"name": _mesh_name(obj), "what": what, "total": total,
+              "offset": offset}
+    remaining = max(0, int(limit))
+    for name in names:
+        collection = collections[name]
+        items = []
+        for index in range(offset, min(offset + remaining, len(collection))):
+            if name == "faces":
+                items.append(_face_geometry(mesh, index))
+            else:
+                items.append(_edge_geometry(mesh, index))
+            remaining -= 1
+            if remaining <= 0:
+                break
+        result[name] = items
+        offset = 0
+    return result
+
+
+def query(obj: Any, what: str, props: dict) -> dict:
+    mesh = _mesh(obj)
+    topology = Topology(mesh)
+    if what == "neighbors":
+        return _neighbors(topology, props)
+    if what == "loops":
+        edge = _single_index(props.get("edge"), topology.edge_count, "edge")
+        loop = _edge_loop(topology, edge)
+        verts: list[int] = []
+        for edge_index in loop:
+            for vertex in topology.edge_verts[edge_index]:
+                if vertex not in verts:
+                    verts.append(vertex)
+        return {"edge": edge, "loop": loop, "edges": loop, "verts": verts,
+                "length": len(loop)}
+    if what == "connected":
+        return _connected(topology)
+    if what == "path":
+        return _path(topology, props)
+    raise CommandError("E_BAD_ARGS", f"unsupported topology query {what!r}")
+
+
+# --------------------------------------------------------------------- install
+
+
+_HANDLERS = {
+    "select": _select,
+    "delete": _delete,
+    "fill": _fill,
+    "grid_fill": _grid_fill,
+    "bridge": _bridge,
+    "transform": _transform,
+    "merge": _merge,
+}
+
+
+def install(entry: dict) -> dict:
+    """Add the editing verbs to the existing mesh domain without replacing it."""
+    if entry.get("_mesh_editing"):
+        return entry
+    entry["verbs"].update(VERBS)
+    entry["label"] = ("Mesh topology edits: extrude/bevel/inset/triangulate, "
+                      "selection sets, delete, fill/grid_fill/bridge, local "
+                      "transform, merge")
+    fallback = entry["apply"]
+
+    def apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+        handler = _HANDLERS.get(verb)
+        if handler is not None:
+            return handler(obj, props)
+        return fallback(target, obj, verb, props)
+
+    entry["apply"] = apply
+    entry["_mesh_editing"] = True
+    return entry

@@ -181,7 +181,18 @@ class Quaternion(list):
 
 
 class FakeBMVert:
-    pass
+    def __init__(self, co):
+        self.co = Vector(co)
+        self.index = -1
+
+    def __iter__(self):
+        return iter(self.co)
+
+    def __len__(self):
+        return len(self.co)
+
+    def __getitem__(self, key):
+        return self.co[key]
 
 
 class FakeBMLayerCollection(list):
@@ -189,10 +200,39 @@ class FakeBMLayerCollection(list):
         return None
 
 
+class FakeBMVertCollection(FakeBMLayerCollection):
+    def new(self, co):
+        vert = FakeBMVert(co)
+        vert.index = len(self)
+        self.append(vert)
+        return vert
+
+    def index_update(self):
+        for index, vert in enumerate(self):
+            vert.index = index
+
+
+class FakeBMFaceCollection(FakeBMLayerCollection):
+    def __init__(self, verts_collection=None, values=()):
+        super().__init__(values)
+        self.verts_collection = verts_collection
+
+    def new(self, verts):
+        indices = []
+        for vert in verts:
+            if isinstance(vert, int):
+                indices.append(vert)
+            else:
+                indices.append(self.verts_collection.index(vert))
+        face = tuple(indices)
+        self.append(face)
+        return face
+
+
 class FakeBMesh:
     def __init__(self):
-        self._verts = FakeBMLayerCollection()
-        self.faces = FakeBMLayerCollection()
+        self._verts = FakeBMVertCollection()
+        self._faces = FakeBMFaceCollection(self._verts)
         self.edges = FakeBMLayerCollection()
 
     @property
@@ -201,7 +241,21 @@ class FakeBMesh:
 
     @verts.setter
     def verts(self, value):
-        self._verts = FakeBMLayerCollection(value)
+        self._verts = FakeBMVertCollection(
+            [item if isinstance(item, FakeBMVert) else FakeBMVert(item)
+             for item in value])
+        if getattr(self, "_faces", None) is not None:
+            self._faces.verts_collection = self._verts
+
+    @property
+    def faces(self):
+        return self._faces
+
+    @faces.setter
+    def faces(self, value):
+        self._faces = FakeBMFaceCollection(
+            getattr(self, "_verts", None),
+            [tuple(int(item) for item in face) for face in value])
 
     def to_mesh(self, mesh):
         mesh.from_pydata([tuple(vert) for vert in self.verts], [],
@@ -209,9 +263,8 @@ class FakeBMesh:
         mesh.update()
 
     def from_mesh(self, mesh):
-        self.verts = [tuple(vertex.co) for vertex in mesh.vertices]
-        self.faces = FakeBMLayerCollection(
-            [tuple(polygon.vertices) for polygon in mesh.polygons])
+        self.verts = [FakeBMVert(tuple(vertex.co)) for vertex in mesh.vertices]
+        self.faces = [tuple(polygon.vertices) for polygon in mesh.polygons]
         self.edges = FakeBMLayerCollection(
             [tuple(edge.vertices) for edge in mesh.edges])
 
@@ -361,19 +414,122 @@ class _BmeshOps:
         return {"faces": list(faces or [])}
 
     @staticmethod
+    def reverse_faces(mesh, faces=None, **kwargs):
+        targets = [tuple(face) for face in (faces or [])]
+        rebuilt = []
+        for face in mesh.faces:
+            current = tuple(face)
+            rebuilt.append(tuple(reversed(current)) if current in targets else current)
+        mesh.faces = rebuilt
+        return None
+
+    @staticmethod
     def delete(mesh, geom=None, context="FACES", **kwargs):
         geom = list(geom or [])
-        doomed = {index for index, face in enumerate(mesh.faces)
-                  if any(face is item for item in geom)}
-        remaining = [face for index, face in enumerate(mesh.faces)
-                     if index not in doomed]
-        used = sorted({int(item) for face in remaining for item in face})
-        remap = {old: new for new, old in enumerate(used)}
-        mesh.verts = [mesh.verts[index] for index in used]
-        mesh.faces = FakeBMLayerCollection(
-            [tuple(remap[int(item)] for item in face) for face in remaining])
+        faces = [tuple(face) for face in mesh.faces]
+        face_targets = [tuple(item) for item in geom
+                        if not isinstance(item, FakeBMVert) and len(item) >= 3]
+        vert_targets = {mesh.verts.index(item) for item in geom
+                        if isinstance(item, FakeBMVert)}
+        edge_targets = {tuple(sorted(int(value) for value in item)) for item in geom
+                        if not isinstance(item, FakeBMVert) and len(item) == 2}
+        doomed = set()
+        for index, face in enumerate(faces):
+            if context in ("FACES_ONLY", "FACES", "FACES_KEEP_BOUNDARY"):
+                if face in face_targets:
+                    doomed.add(index)
+            elif context == "VERTS":
+                if any(vertex in vert_targets for vertex in face):
+                    doomed.add(index)
+            else:  # EDGES / EDGES_FACES
+                pairs = {tuple(sorted((face[position],
+                                       face[(position + 1) % len(face)])))
+                         for position in range(len(face))}
+                if pairs & edge_targets:
+                    doomed.add(index)
+        remaining = [face for index, face in enumerate(faces) if index not in doomed]
+        mesh.faces = remaining
+        if context != "FACES_ONLY":
+            used = sorted({int(item) for face in remaining for item in face})
+            remap = {old: new for new, old in enumerate(used)}
+            mesh.verts = [mesh.verts[index] for index in used]
+            mesh.faces = [tuple(remap[int(item)] for item in face) for face in remaining]
         mesh.edges = FakeBMLayerCollection([])
         return {}
+
+    @staticmethod
+    def holes_fill(mesh, edges=None, sides=0, **kwargs):
+        cycles = _bm_cycles([tuple(edge) for edge in (edges or [])])
+        if len(cycles) != 1:
+            return {"faces": []}
+        face = tuple(cycles[0])
+        mesh.faces = list(mesh.faces) + [face]
+        return {"faces": [face]}
+
+    @staticmethod
+    def bridge_loops(mesh, edges=None, **kwargs):
+        cycles = _bm_cycles([tuple(edge) for edge in (edges or [])])
+        if len(cycles) != 2:
+            return {"faces": []}
+        first, second = cycles
+        count = min(len(first), len(second))
+        created = []
+        for index in range(count):
+            following = (index + 1) % count
+            created.append((first[index], first[following],
+                            second[following], second[index]))
+        mesh.faces = list(mesh.faces) + created
+        return {"faces": created, "edges": []}
+
+    @staticmethod
+    def pointmerge(mesh, verts=None, merge_co=(0.0, 0.0, 0.0), **kwargs):
+        for vert in verts or []:
+            if isinstance(vert, FakeBMVert):
+                vert.co = Vector(merge_co)
+        _BmeshOps.remove_doubles(mesh, dist=1e-9)
+        return None
+
+    @staticmethod
+    def collapse(mesh, edges=None, uvs=False, **kwargs):
+        for edge in edges or []:
+            first, second = int(edge[0]), int(edge[1])
+            mesh.verts[second].co = Vector(mesh.verts[first].co)
+        _BmeshOps.remove_doubles(mesh, dist=1e-9)
+        return None
+
+
+def _bm_cycles(edges):
+    """Closed vertex cycles in a list of (a, b) edges; [] when not closed."""
+    adjacency = {}
+    for edge in edges:
+        a, b = int(edge[0]), int(edge[1])
+        adjacency.setdefault(a, []).append(b)
+        adjacency.setdefault(b, []).append(a)
+    if not adjacency or any(len(neighbours) != 2
+                            for neighbours in adjacency.values()):
+        return []
+    seen = set()
+    cycles = []
+    for start in adjacency:
+        if start in seen:
+            continue
+        cycle = [start]
+        seen.add(start)
+        previous = None
+        current = start
+        while True:
+            options = [item for item in adjacency[current] if item != previous]
+            if not options:
+                break
+            following = options[0]
+            if following == start:
+                break
+            cycle.append(following)
+            seen.add(following)
+            previous, current = current, following
+        if len(cycle) >= 3:
+            cycles.append(cycle)
+    return cycles
 
 
 # ------------------------------------------------------------------- bpy.data

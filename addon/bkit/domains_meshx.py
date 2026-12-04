@@ -497,7 +497,10 @@ def _weld(obj: Any, props: dict) -> dict:
             "after": _counts(obj.data)}
 
 
-def _recalc_normals(obj: Any) -> dict:
+def _recalc_normals(obj: Any, props: dict) -> dict:
+    flip = props.get("flip", False)
+    if not isinstance(flip, bool):
+        raise CommandError("E_BAD_ARGS", "flip must be a boolean")
     mesh = bmesh.new()
     try:
         mesh.from_mesh(obj.data)
@@ -505,11 +508,14 @@ def _recalc_normals(obj: Any) -> dict:
         faces = list(mesh.faces)
         if faces:
             bmesh.ops.recalc_face_normals(mesh, faces=faces)
+            if flip:
+                bmesh.ops.reverse_faces(mesh, faces=faces)
         mesh.to_mesh(obj.data)
     finally:
         mesh.free()
     obj.data.update()
-    return {"object": obj.name, "faces": len(obj.data.polygons), "recalculated": True}
+    return {"object": obj.name, "faces": len(obj.data.polygons),
+            "recalculated": True, "flipped": bool(flip)}
 
 
 def _shade(obj: Any, props: dict) -> dict:
@@ -565,7 +571,7 @@ def _meshx_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb in ("weld", "merge_by_distance"):
         return _weld(obj, props)
     if verb == "recalc_normals":
-        return _recalc_normals(obj)
+        return _recalc_normals(obj, props)
     if verb == "shade":
         return _shade(obj, props)
     if verb == "set_origin":
@@ -584,7 +590,7 @@ DOMAINS: dict[str, dict] = {
             "subdivide": {"cuts": Int},
             "weld": {"distance": Float},
             "merge_by_distance": {"distance": Float},
-            "recalc_normals": {},
+            "recalc_normals": {"flip": Bool},
             "shade": {"smooth": Bool},
             "set_origin": {"type": Str},
             "join": {"objects": Any_, "name": Str},
