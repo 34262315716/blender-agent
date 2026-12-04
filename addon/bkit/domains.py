@@ -2339,15 +2339,14 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
 
 from bkit import domains_rig as _ext_rig  # noqa: E402
 DOMAINS.update(_ext_rig.DOMAINS)
-
 # Extension domains live in their own modules; registration stays at the end so
 # the table above is untouched.
-
 from bkit import domains_render as _ext_render
 DOMAINS.update(_ext_render.DOMAINS)
-
 from bkit import domains_compositing as _ext_compositing
 DOMAINS.update(_ext_compositing.DOMAINS)
-
 from bkit import domains_stage as _ext_stage
 DOMAINS.update(_ext_stage.DOMAINS)
+
+from bkit import domains_shading as _ext_shading
+DOMAINS.update(_ext_shading.DOMAINS)
