@@ -85,7 +85,10 @@ def _set_props(target: Any, props: dict, skip: set[str]) -> list[str]:
 
 def _lookup_ref(kind: str, name: str, where: str) -> Any:
     """Resolve a datablock name for a modifier/constraint property."""
-    if kind == plan.REF_COLLECTION:
+    if kind == plan.REF_TEXTURE:
+        found = bpy.data.textures.get(name)
+        label = "texture"
+    elif kind == plan.REF_COLLECTION:
         found = bpy.data.collections.get(name)
         label = "collection"
     else:
@@ -263,6 +266,7 @@ MODIFIER_TYPES = {
     "WELD", "WEIGHTED_NORMAL", "EDGE_SPLIT", "TRIANGULATE", "REMESH",
     "DISPLACE", "SMOOTH", "CAST", "CURVE", "LATTICE", "SHRINKWRAP",
     "ARMATURE", "HOOK", "MASK", "MESH_CACHE", "NODES", "OCEAN", "PARTICLE_SYSTEM",
+    "SIMPLE_DEFORM", "SKIN",
 }
 
 
@@ -2644,6 +2648,14 @@ DOMAINS: dict[str, dict] = {
 }
 
 
+def _catalog_extras(domain: str) -> dict:
+    """Modifier discovery data: the type whitelist and the reference map."""
+    if domain != "modifier":
+        return {}
+    return {"types": sorted(MODIFIER_TYPES),
+            "references": {key: sorted(spec) for key, spec in plan.MODIFIER_REFS.items()}}
+
+
 def catalog(domain: str = "", verb: str = "") -> dict:
     if not domain:
         return {"domains": [{"name": name, "label": data["label"], "verbs": sorted(data["verbs"])}
@@ -2651,13 +2663,15 @@ def catalog(domain: str = "", verb: str = "") -> dict:
     data = DOMAINS.get(domain)
     if data is None:
         raise CommandError("E_BAD_ARGS", f"unknown domain {domain!r}")
+    extras = _catalog_extras(domain)
     if not verb:
         return {"domain": domain, "label": data["label"],
-                "verbs": {name: sorted(schema) for name, schema in data["verbs"].items()}}
+                "verbs": {name: sorted(schema) for name, schema in data["verbs"].items()},
+                **extras}
     schema = data["verbs"].get(verb)
     if schema is None:
         raise CommandError("E_BAD_ARGS", f"{domain} has no verb {verb!r}")
-    return {"domain": domain, "verb": verb, "props": schema}
+    return {"domain": domain, "verb": verb, "props": schema, **extras}
 
 
 def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dict]:

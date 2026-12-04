@@ -179,22 +179,24 @@ def index_selection(value: Any, total: int, name: str) -> list[int] | None:
 
 REF_OBJECT = "object"
 REF_COLLECTION = "collection"
+REF_TEXTURE = "texture"
 
 # Modifier type -> properties that hold a datablock instead of a scalar. A
-# caller sends the datablock *name*; domains.py turns it into the real Object
-# or Collection (BOOLEAN.object used to raise TypeError on a string).
+# caller sends the datablock *name*; domains.py turns it into the real Object,
+# Collection or Texture (BOOLEAN.object used to raise TypeError on a string).
 MODIFIER_REFS: dict[str, dict[str, str]] = {
     "ARRAY": {"offset_object": REF_OBJECT, "curve": REF_OBJECT},
     "ARMATURE": {"object": REF_OBJECT},
     "BOOLEAN": {"object": REF_OBJECT, "collection": REF_COLLECTION},
     "CAST": {"object": REF_OBJECT},
     "CURVE": {"object": REF_OBJECT},
-    "DISPLACE": {"texture_coords_object": REF_OBJECT},
+    "DISPLACE": {"texture": REF_TEXTURE, "texture_coords_object": REF_OBJECT},
     "HOOK": {"object": REF_OBJECT},
     "LATTICE": {"object": REF_OBJECT},
     "MESH_DEFORM": {"object": REF_OBJECT},
     "MIRROR": {"mirror_object": REF_OBJECT},
     "SHRINKWRAP": {"target": REF_OBJECT},
+    "SIMPLE_DEFORM": {"origin": REF_OBJECT},
     "SURFACE_DEFORM": {"target": REF_OBJECT},
     "VOLUME_DISPLACE": {"object": REF_OBJECT},
     "WARP": {"object_from": REF_OBJECT, "object_to": REF_OBJECT},

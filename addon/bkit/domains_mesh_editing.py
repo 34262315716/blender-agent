@@ -44,6 +44,7 @@ VERBS: dict[str, dict] = {
     "bridge": {"edges_a": Any_, "edges_b": Any_, "segments": Int},
     "transform": {"verts": Any_, "matrix": Any_},
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
+    "set_skin_vertex": {"verts": Any_, "radius": Any_},
 }
 
 SELECT_MODES = ("SET", "ADD", "SUB", "ALL", "NONE", "INVERT")
@@ -776,6 +777,60 @@ def query(obj: Any, what: str, props: dict) -> dict:
 # --------------------------------------------------------------------- install
 
 
+MAX_SKIN_RADIUS = 1000.0
+
+
+def _skin_radius(value: Any) -> list[float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise CommandError("E_BAD_ARGS", "radius must be two numbers (x, y)")
+    values: list[float] = []
+    for index, item in enumerate(value):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise CommandError("E_BAD_ARGS", f"radius[{index}] must be a number")
+        number = float(item)
+        if not math.isfinite(number) or number <= 0.0:
+            raise CommandError("E_BAD_ARGS", f"radius[{index}] must be > 0, got {number:g}")
+        if number > MAX_SKIN_RADIUS:
+            raise CommandError(
+                "E_BAD_ARGS",
+                f"radius[{index}] must be <= {MAX_SKIN_RADIUS:g}, got {number:g}")
+        values.append(number)
+    return values
+
+
+def _set_skin_vertex(obj: Any, props: dict) -> dict:
+    """Write the per-vertex skin radius used by the SKIN modifier.
+
+    The skin layer only exists once a SKIN modifier has been added; this verb
+    refuses before that instead of silently creating an orphan layer.
+    """
+    mesh = _mesh(obj)
+    layers = getattr(mesh, "skin_vertices", None)
+    if not layers:
+        raise CommandError("E_CONFLICT",
+                           "skin data is not enabled; add a SKIN modifier first")
+    layer = layers[0]
+    radius = _skin_radius(props.get("radius"))
+    picked = props.get("verts")
+    if picked is None:
+        indices = list(range(len(mesh.vertices)))
+    else:
+        indices = _indices(picked, len(mesh.vertices), "verts", allow_empty=False)
+    if not indices:
+        raise CommandError("E_BAD_ARGS", "mesh has no vertices to skin")
+    data = getattr(layer, "data", None)
+    if data is None or len(data) != len(mesh.vertices):
+        count = 0 if data is None else len(data)
+        raise CommandError("E_CONFLICT",
+                           f"skin layer has {count} entries for {len(mesh.vertices)} vertices")
+    for index in indices:
+        data[index].radius = (radius[0], radius[1])
+    mesh.update()
+    return {"object": _mesh_name(obj), "skin_layer": getattr(layer, "name", None),
+            "vertices": len(indices), "radius": radius,
+            "total_verts": len(mesh.vertices)}
+
+
 _HANDLERS = {
     "select": _select,
     "delete": _delete,
@@ -784,6 +839,7 @@ _HANDLERS = {
     "bridge": _bridge,
     "transform": _transform,
     "merge": _merge,
+    "set_skin_vertex": _set_skin_vertex,
 }
 
 

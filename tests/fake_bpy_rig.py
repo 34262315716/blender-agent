@@ -295,6 +295,10 @@ class RigModifierList(fake_bpy.FakeModifierList):
     def new(self, name, type_):
         modifier = RigModifier(name, type_)
         self._items.append(modifier)
+        if type_ == "SKIN":
+            # Keep the base fake's SKIN side effect when the rig extension is
+            # installed; discover imports every test module before running.
+            self._enable_skin()
         if type_ == "PARTICLE_SYSTEM" and self.owner is not None:
             settings = FakeParticleSettings(name)
             fake_bpy._DATA.particles._items.append(settings)

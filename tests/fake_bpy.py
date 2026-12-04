@@ -569,6 +569,30 @@ class FakeMaterialSlotList(list):
         del self[:]
 
 
+class FakeSkinVertex:
+    def __init__(self, radius=(0.25, 0.25)):
+        self._radius = [float(radius[0]), float(radius[1])]
+        self.use_root = False
+
+    @property
+    def radius(self):
+        return self._radius
+
+    @radius.setter
+    def radius(self, value):
+        self._radius = [float(value[0]), float(value[1])]
+
+
+class FakeSkinVertexLayer:
+    def __init__(self, count=0, name="Skin"):
+        self.name = name
+        self.data = [FakeSkinVertex() for _ in range(count)]
+
+
+class FakeSkinVertexLayers(list):
+    pass
+
+
 class FakeMesh:
     def __init__(self, name):
         self.name = name
@@ -576,6 +600,7 @@ class FakeMesh:
         self.edges = []
         self.polygons = []
         self.materials = FakeMaterialSlotList()
+        self.skin_vertices = FakeSkinVertexLayers()
         self.users = 1
         self.shape_keys = None
 
@@ -635,6 +660,12 @@ MODIFIER_ATTRS = {
     "CURVE": {"object": None},
     "LATTICE": {"object": None},
     "SHRINKWRAP": {"target": None},
+    "SIMPLE_DEFORM": {"origin": None, "angle": 0.0, "deform_method": "TWIST",
+                      "deform_axis": "X", "limits": [0.0, 1.0],
+                      "use_relative": True},
+    "SKIN": {"branch_smoothing": 0.5, "use_smooth_shade": False,
+             "use_x_symmetry": True, "use_y_symmetry": True,
+             "use_z_symmetry": True},
     "ARMATURE": {"object": None},
     "HOOK": {"object": None},
     "CAST": {"object": None},
@@ -672,11 +703,27 @@ class FakeModifier:
 class FakeModifierList:
     def __init__(self):
         self._items = []
+        self.owner = None
 
     def new(self, name, type_):
         modifier = FakeModifier(name, type_)
         self._items.append(modifier)
+        if type_ == "SKIN":
+            self._enable_skin()
         return modifier
+
+    def _enable_skin(self):
+        """Mirror Blender: adding SKIN creates the per-vertex skin layer."""
+        owner = self.owner
+        if owner is None or getattr(owner, "data", None) is None:
+            return
+        mesh = owner.data
+        layers = getattr(mesh, "skin_vertices", None)
+        if layers is None:
+            layers = FakeSkinVertexLayers()
+            mesh.skin_vertices = layers
+        if not layers:
+            layers.append(FakeSkinVertexLayer(len(getattr(mesh, "vertices", []))))
 
     def remove(self, modifier):
         self._items.remove(modifier)
@@ -1135,6 +1182,7 @@ class FakeObject:
         self.rotation_axis_angle = [0.0, 0.0, 1.0, 0.0]
         self.scale = [1.0, 1.0, 1.0]
         self.modifiers = FakeModifierList()
+        self.modifiers.owner = self
         self.constraints = FakeConstraintList()
         self.material_slots = []
         self.parent = None
@@ -1773,10 +1821,11 @@ class FakeViewLayerObjects:
 
 
 class FakeTexture:
-    def __init__(self, name):
+    def __init__(self, name, type="CLOUDS"):
         self.name = name
-        self.type = "CLOUDS"
+        self.type = type
         self.users = 1
+        self.image = None
 
 
 
