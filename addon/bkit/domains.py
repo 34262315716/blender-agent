@@ -1405,3 +1405,8 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
     obj, checked = validate(target, domain, verb, props)
     result = DOMAINS[domain]["apply"](target, obj, verb, checked)
     return {"target": target, "domain": domain, "verb": verb, **result}
+
+
+from bkit import domains_shading as _ext_shading
+DOMAINS.update(_ext_shading.DOMAINS)
+
