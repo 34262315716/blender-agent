@@ -2357,3 +2357,7 @@ from bkit import domains_sculpt as _ext_sculpt
 DOMAINS.update(_ext_sculpt.DOMAINS)
 from bkit import domains_meshx as _ext_meshx
 DOMAINS.update(_ext_meshx.DOMAINS)
+
+# curve branch: curve / text / metaball / volume / point cloud / hair curves
+from bkit import domains_curves as _ext_curves
+DOMAINS.update(_ext_curves.DOMAINS)
