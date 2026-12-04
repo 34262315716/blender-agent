@@ -41,8 +41,18 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges"]},
+                "what": {
+                    "type": "string",
+                    "enum": [
+                        "list", "get", "modifiers", "faces", "edges",
+                        # topology adjacency (mesh editing layer)
+                        "neighbors", "loops", "connected", "path",
+                        # per-element geometry: center / normal / area / length
+                        "geometry",
+                    ],
+                },
                 "name": {"type": "string"},
+                "props": {"type": "object"},
                 "limit": {"type": "integer"},
                 "offset": {"type": "integer"},
             },
