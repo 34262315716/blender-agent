@@ -44,6 +44,14 @@ class Vector(list):
     def __sub__(self, other):
         return Vector([a - b for a, b in zip(self, other)])
 
+    def __neg__(self):
+        return Vector([-value for value in self])
+
+    def __mul__(self, other):
+        if isinstance(other, (int, float)):
+            return Vector([value * other for value in self])
+        return NotImplemented
+
 
 class Matrix:
     def __init__(self, rows):
@@ -66,6 +74,46 @@ class Matrix:
             return self
         return Matrix([[self.rows[row][col] if row < self.size and col < self.size
                         else (1.0 if row == col else 0.0) for col in range(4)] for row in range(4)])
+
+    @classmethod
+    def Translation(cls, vector):
+        rows = [[1.0 if row == col else 0.0 for col in range(4)] for row in range(4)]
+        for row in range(3):
+            rows[row][3] = float(vector[row])
+        return cls(rows)
+
+    def copy(self):
+        return Matrix([[value for value in row] for row in self.rows])
+
+    @property
+    def translation(self):
+        return Vector([self.rows[row][3] for row in range(min(3, self.size))])
+
+    @translation.setter
+    def translation(self, vector):
+        for row in range(min(3, self.size)):
+            self.rows[row][3] = float(vector[row])
+
+    def inverted(self):
+        """Gauss-Jordan inverse; tests only need small, non-singular matrices."""
+        size = self.size
+        work = [list(self.rows[row]) + [1.0 if row == col else 0.0 for col in range(size)]
+                for row in range(size)]
+        for column in range(size):
+            pivot = max(range(column, size), key=lambda row: abs(work[row][column]))
+            if abs(work[pivot][column]) < 1e-12:
+                raise ValueError("matrix is singular")
+            work[column], work[pivot] = work[pivot], work[column]
+            scale = work[column][column]
+            work[column] = [value / scale for value in work[column]]
+            for row in range(size):
+                if row == column:
+                    continue
+                factor = work[row][column]
+                if factor:
+                    work[row] = [work[row][index] - factor * work[column][index]
+                                 for index in range(size * 2)]
+        return Matrix([row[size:] for row in work])
 
     def __getitem__(self, index):
         return self.rows[index]
@@ -143,9 +191,17 @@ class FakeBMLayerCollection(list):
 
 class FakeBMesh:
     def __init__(self):
-        self.verts = []
+        self._verts = FakeBMLayerCollection()
         self.faces = FakeBMLayerCollection()
         self.edges = FakeBMLayerCollection()
+
+    @property
+    def verts(self):
+        return self._verts
+
+    @verts.setter
+    def verts(self, value):
+        self._verts = FakeBMLayerCollection(value)
 
     def to_mesh(self, mesh):
         mesh.from_pydata([tuple(vert) for vert in self.verts], [],
@@ -179,10 +235,27 @@ def _grid(bm, x_segments=1, y_segments=1, size=1.0):
     bm.faces = FakeBMLayerCollection([(0, 1, 2, 3)])
 
 
-def _cone(bm, cap_ends=True, segments=16, radius1=1.0, radius2=1.0, depth=2.0):
+def _cone(bm, cap_ends=True, segments=16, radius1=1.0, radius2=1.0, depth=2.0, **kwargs):
     bm.verts = [(radius1, 0.0, -depth / 2.0), (0.0, radius1, -depth / 2.0),
                 (radius2, 0.0, depth / 2.0), (0.0, radius2, depth / 2.0)]
     bm.faces = FakeBMLayerCollection([(0, 1, 3, 2)])
+
+
+def _icosphere(bm, subdivisions=2, radius=1.0, **kwargs):
+    r = radius
+    bm.verts = [(r, 0.0, 0.0), (-r, 0.0, 0.0), (0.0, r, 0.0),
+                (0.0, -r, 0.0), (0.0, 0.0, r), (0.0, 0.0, -r)]
+    bm.faces = FakeBMLayerCollection([
+        (0, 2, 4), (2, 1, 4), (1, 3, 4), (3, 0, 4),
+        (2, 0, 5), (1, 2, 5), (3, 1, 5), (0, 3, 5),
+    ])
+
+
+def _circle(bm, cap_ends=False, cap_tris=False, segments=32, radius=1.0, **kwargs):
+    bm.verts = [(radius * math.cos(2.0 * math.pi * index / segments),
+                 radius * math.sin(2.0 * math.pi * index / segments), 0.0)
+                for index in range(segments)]
+    bm.faces = FakeBMLayerCollection([tuple(range(segments))] if cap_ends else [])
 
 
 def _uvsphere(bm, u_segments=16, v_segments=8, radius=1.0):
@@ -207,13 +280,116 @@ class _BmeshOps:
     def create_uvsphere(mesh, **kwargs):
         _uvsphere(mesh, **kwargs)
 
+    @staticmethod
+    def create_icosphere(mesh, **kwargs):
+        _icosphere(mesh, **kwargs)
+
+    @staticmethod
+    def create_circle(mesh, **kwargs):
+        _circle(mesh, **kwargs)
+
+    @staticmethod
+    def subdivide_edges(mesh, edges=None, cuts=1, use_grid_fill=False, **kwargs):
+        # Approximate: split every edge into cuts+1 segments and insert the new
+        # points along each face boundary. Real Blender also grid-fills faces.
+        edges = list(mesh.edges if edges is None else edges)
+        verts = [tuple(float(value) for value in vert) for vert in mesh.verts]
+        replacements = {}
+        for edge in edges:
+            a, b = int(edge[0]), int(edge[1])
+            points = []
+            for step in range(1, int(cuts) + 1):
+                t = step / (float(cuts) + 1.0)
+                verts.append(tuple(verts[a][axis] + (verts[b][axis] - verts[a][axis]) * t
+                                   for axis in range(3)))
+                points.append(len(verts) - 1)
+            replacements[(a, b)] = points
+            replacements[(b, a)] = list(reversed(points))
+        faces = []
+        for face in mesh.faces:
+            polygon = []
+            for index in range(len(face)):
+                a, b = int(face[index]), int(face[(index + 1) % len(face)])
+                polygon.append(a)
+                polygon.extend(replacements.get((a, b), []))
+            if len(polygon) >= 3:
+                faces.append(tuple(polygon))
+        mesh.verts = verts
+        mesh.faces = FakeBMLayerCollection(faces)
+        mesh.edges = FakeBMLayerCollection([])
+
+    @staticmethod
+    def remove_doubles(mesh, verts=None, dist=0.0001, **kwargs):
+        limit = float(dist) * float(dist)
+        coordinates = [tuple(float(value) for value in vert) for vert in mesh.verts]
+        kept = []
+        remap = {}
+        for index, coordinate in enumerate(coordinates):
+            found = None
+            for other in kept:
+                if sum((coordinate[axis] - coordinates[other][axis]) ** 2
+                       for axis in range(3)) <= limit:
+                    found = other
+                    break
+            if found is None:
+                kept.append(index)
+                remap[index] = index
+            else:
+                remap[index] = found
+        new_index = {old: new for new, old in enumerate(kept)}
+        faces = []
+        seen = set()
+        for face in mesh.faces:
+            mapped = []
+            for item in face:
+                target = new_index[remap[int(item)]]
+                if not mapped or mapped[-1] != target:
+                    mapped.append(target)
+            if len(mapped) > 1 and mapped[0] == mapped[-1]:
+                mapped.pop()
+            if len(mapped) >= 3:
+                key = tuple(sorted(mapped))
+                if key not in seen:
+                    seen.add(key)
+                    faces.append(tuple(mapped))
+        mesh.verts = [coordinates[index] for index in kept]
+        mesh.faces = FakeBMLayerCollection(faces)
+        mesh.edges = FakeBMLayerCollection([])
+
+    @staticmethod
+    def recalc_face_normals(mesh, faces=None, **kwargs):
+        return {"faces": list(faces or [])}
+
+    @staticmethod
+    def delete(mesh, geom=None, context="FACES", **kwargs):
+        geom = list(geom or [])
+        doomed = {index for index, face in enumerate(mesh.faces)
+                  if any(face is item for item in geom)}
+        remaining = [face for index, face in enumerate(mesh.faces)
+                     if index not in doomed]
+        used = sorted({int(item) for face in remaining for item in face})
+        remap = {old: new for new, old in enumerate(used)}
+        mesh.verts = [mesh.verts[index] for index in used]
+        mesh.faces = FakeBMLayerCollection(
+            [tuple(remap[int(item)] for item in face) for face in remaining])
+        mesh.edges = FakeBMLayerCollection([])
+        return {}
+
 
 # ------------------------------------------------------------------- bpy.data
 
 
 class FakeVertex:
     def __init__(self, co):
-        self.co = Vector(co)
+        self._co = Vector(co)
+
+    @property
+    def co(self):
+        return self._co
+
+    @co.setter
+    def co(self, value):
+        self._co = Vector(value)
 
 
 class FakeEdge:
@@ -225,6 +401,17 @@ class FakePolygon:
     def __init__(self, vertices):
         self.vertices = tuple(vertices)
         self.material_index = 0
+        self.use_smooth = False
+        # Blender's from_pydata() leaves every polygon selected.
+        self.select = True
+
+
+class FakeMaterialSlotList(list):
+    def append(self, item):
+        list.append(self, item)
+
+    def clear(self):
+        del self[:]
 
 
 class FakeMesh:
@@ -233,6 +420,7 @@ class FakeMesh:
         self.vertices = []
         self.edges = []
         self.polygons = []
+        self.materials = FakeMaterialSlotList()
         self.users = 1
         self.shape_keys = None
 
@@ -285,7 +473,9 @@ MODIFIER_ATTRS = {
     "WELD": {"merge_threshold": 0.001},
     "SCREW": {"steps": 16, "iterations": 1, "screw_offset": 0.0},
     "SMOOTH": {"iterations": 1, "factor": 0.5},
-    "DISPLACE": {"strength": 1.0, "mid_level": 0.5, "texture_coords_object": None},
+    "DISPLACE": {"texture": None, "strength": 1.0, "mid_level": 0.5,
+                 "texture_coords_object": None},
+    "NODES": {"node_group": None},
     "CURVE": {"object": None},
     "LATTICE": {"object": None},
     "SHRINKWRAP": {"target": None},
@@ -391,29 +581,76 @@ class FakeConstraintList:
 
 
 class FakeSocket:
-    def __init__(self, name, default=None):
+    def __init__(self, name, default=None, identifier=None, socket_type=None):
         self.name = name
         self.default_value = default
+        self.identifier = identifier or name
+        self.socket_type = socket_type or "NodeSocketFloat"
+        self.bl_idname = self.socket_type
         self.links = []
+
+    @property
+    def is_linked(self):
+        return bool(self.links)
 
 
 class FakeSocketMap(dict):
-    pass
+    """A node socket collection: keyed lookup, but iteration yields sockets."""
+
+    def __iter__(self):
+        return iter(self.values())
 
 
 class FakeNode:
-    def __init__(self, type_, name, inputs=None, outputs=None):
+    def __init__(self, type_, name, inputs=None, outputs=None, bl_idname=None):
         self.type = type_
         self.name = name
         self.inputs = FakeSocketMap(inputs or {})
         self.outputs = FakeSocketMap(outputs or {})
         self.location = [0.0, 0.0]
+        self.bl_idname = bl_idname or type_
 
 
 _NODE_RNA_TYPE = {
     "ShaderNodeBsdfPrincipled": "BSDF_PRINCIPLED",
     "ShaderNodeOutputMaterial": "OUTPUT_MATERIAL",
 }
+
+# A few geometry node types with the sockets the domain tests address. This is
+# not the 292-class library; unknown types simply get an empty socket map.
+_GEOMETRY_SOCKETS = {
+    "GeometryNodeDistributePointsOnFaces": (
+        [("Mesh", "NodeSocketGeometry", None),
+         ("Density", "NodeSocketFloat", 10.0),
+         ("Seed", "NodeSocketInt", 0),
+         ("Selection", "NodeSocketBool", True)],
+        [("Points", "NodeSocketGeometry", None),
+         ("Normal", "NodeSocketVector", None)],
+    ),
+    "GeometryNodeInstanceOnPoints": (
+        [("Points", "NodeSocketGeometry", None),
+         ("Instance", "NodeSocketGeometry", None),
+         ("Rotation", "NodeSocketVector", [0.0, 0.0, 0.0]),
+         ("Scale", "NodeSocketFloat", 1.0)],
+        [("Instances", "NodeSocketGeometry", None)],
+    ),
+    "GeometryNodeSetPosition": (
+        [("Geometry", "NodeSocketGeometry", None),
+         ("Offset", "NodeSocketVector", [0.0, 0.0, 0.0])],
+        [("Geometry", "NodeSocketGeometry", None)],
+    ),
+    "NodeGroupInput": ([], [("Geometry", "NodeSocketGeometry", None)]),
+    "NodeGroupOutput": ([("Geometry", "NodeSocketGeometry", None)], []),
+}
+
+
+def _socket_map(specs):
+    mapping = FakeSocketMap()
+    for index, (name, socket_type, default) in enumerate(specs):
+        mapping[name] = FakeSocket(name, default,
+                                   identifier="Socket_" + str(index + 1),
+                                   socket_type=socket_type)
+    return mapping
 
 
 class FakeNodes:
@@ -429,7 +666,7 @@ class FakeNodes:
                 index += 1
             name = name + "." + f"{index:03d}"
         node = FakeNode(_NODE_RNA_TYPE.get(type_, type_), name,
-                        _node_inputs(type_), _node_outputs(type_))
+                        _node_inputs(type_), _node_outputs(type_), bl_idname=type_)
         self._items.append(node)
         return node
 
@@ -453,14 +690,31 @@ class FakeLink:
     def __init__(self, from_socket, to_socket):
         self.from_socket = from_socket
         self.to_socket = to_socket
+        self.from_node = None
+        self.to_node = None
 
 
 class FakeLinks:
-    def __init__(self):
+    def __init__(self, tree=None):
+        self.tree = tree
         self._items = []
+
+    def _owner(self, socket):
+        if self.tree is None:
+            return None
+        for node in self.tree.nodes:
+            for candidate in node.inputs.values():
+                if candidate is socket:
+                    return node
+            for candidate in node.outputs.values():
+                if candidate is socket:
+                    return node
+        return None
 
     def new(self, from_socket, to_socket):
         link = FakeLink(from_socket, to_socket)
+        link.from_node = self._owner(from_socket)
+        link.to_node = self._owner(to_socket)
         to_socket.links.append(from_socket)
         self._items.append(link)
         return link
@@ -469,11 +723,70 @@ class FakeLinks:
         return iter(self._items)
 
 
+class FakeInterfaceSocket:
+    def __init__(self, name, in_out, socket_type, identifier):
+        self.name = name
+        self.in_out = in_out
+        self.socket_type = socket_type
+        self.bl_idname = socket_type
+        self.identifier = identifier
+        self.item_type = "SOCKET"
+        self.default_value = {
+            "NodeSocketFloat": 0.0,
+            "NodeSocketInt": 0,
+            "NodeSocketBool": False,
+            "NodeSocketVector": [0.0, 0.0, 0.0],
+            "NodeSocketColor": [1.0, 1.0, 1.0, 1.0],
+            "NodeSocketString": "",
+            "NodeSocketMenu": "",
+        }.get(socket_type)
+
+
+_SOCKET_TYPES = {
+    "NodeSocketFloat", "NodeSocketInt", "NodeSocketBool", "NodeSocketVector",
+    "NodeSocketColor", "NodeSocketString", "NodeSocketGeometry",
+    "NodeSocketObject", "NodeSocketMaterial", "NodeSocketCollection",
+    "NodeSocketTexture", "NodeSocketImage", "NodeSocketShader",
+    "NodeSocketMenu", "NodeSocketRotation", "NodeSocketMatrix",
+    "NodeSocketVirtual",
+}
+
+
+class FakeInterface:
+    def __init__(self, tree):
+        self.tree = tree
+        self.items_tree = []
+
+    def new_socket(self, name, in_out="INPUT", socket_type="NodeSocketFloat",
+                   description="", parent=None):
+        if in_out not in ("INPUT", "OUTPUT"):
+            raise ValueError("in_out must be INPUT or OUTPUT")
+        if not name:
+            raise ValueError("socket name must not be empty")
+        if socket_type not in _SOCKET_TYPES:
+            raise TypeError("socket_type " + str(socket_type) + " not found")
+        socket = FakeInterfaceSocket(name, in_out, socket_type,
+                                     "Socket_" + str(len(self.items_tree) + 1))
+        self.items_tree.append(socket)
+        return socket
+
+
+class FakeNodeGroup:
+    def __init__(self, name, tree_type="GeometryNodeTree"):
+        self.name = name
+        self.bl_idname = tree_type
+        self.nodes = FakeNodes(self)
+        self.links = FakeLinks(self)
+        self.interface = FakeInterface(self)
+        self.description = ""
+        self.is_modifier = False
+
+
 class FakeNodeTree:
     def __init__(self, name):
         self.name = name
         self.nodes = FakeNodes(self)
-        self.links = FakeLinks()
+        self.links = FakeLinks(self)
 
 
 def _node_name(type_):
@@ -482,10 +795,17 @@ def _node_name(type_):
         "OUTPUT_MATERIAL": "Material Output",
         "ShaderNodeBsdfPrincipled": "Principled BSDF",
         "ShaderNodeOutputMaterial": "Material Output",
+        "GeometryNodeDistributePointsOnFaces": "Distribute Points on Faces",
+        "GeometryNodeInstanceOnPoints": "Instance on Points",
+        "GeometryNodeSetPosition": "Set Position",
+        "NodeGroupInput": "Group Input",
+        "NodeGroupOutput": "Group Output",
     }.get(type_, type_)
 
 
 def _node_inputs(type_):
+    if type_ in _GEOMETRY_SOCKETS:
+        return _socket_map(_GEOMETRY_SOCKETS[type_][0])
     if type_ in ("BSDF_PRINCIPLED", "ShaderNodeBsdfPrincipled"):
         return {
             "Base Color": FakeSocket("Base Color", [0.8, 0.8, 0.8, 1.0]),
@@ -499,6 +819,8 @@ def _node_inputs(type_):
 
 
 def _node_outputs(type_):
+    if type_ in _GEOMETRY_SOCKETS:
+        return _socket_map(_GEOMETRY_SOCKETS[type_][1])
     if type_ in ("BSDF_PRINCIPLED", "ShaderNodeBsdfPrincipled"):
         return {"BSDF": FakeSocket("BSDF")}
     return {}
@@ -603,6 +925,24 @@ class FakeObject:
         self.constraints = FakeConstraintList()
         self.material_slots = []
         self.parent = None
+        self.select = False
+        self._matrix_world = None
+
+    def select_set(self, value):
+        self.select = bool(value)
+
+    @property
+    def matrix_world(self):
+        if self._matrix_world is not None:
+            return self._matrix_world
+        rotation = self._rotation_euler.to_matrix().to_4x4()
+        scale = Matrix.Diagonal([self.scale[0], self.scale[1], self.scale[2], 1.0])
+        return Matrix.Translation(self.location) @ rotation @ scale
+
+    @matrix_world.setter
+    def matrix_world(self, value):
+        self._matrix_world = value
+        self.location = list(value.translation)
 
     @property
     def rotation_euler(self):
@@ -734,6 +1074,7 @@ class FakeScene:
         self.camera = None
         self.eevee = types.SimpleNamespace(taa_render_samples=64)
         self.cycles = types.SimpleNamespace(samples=128)
+        self.cursor = types.SimpleNamespace(location=[0.0, 0.0, 0.0])
         self.collection = FakeCollection(name + " Collection")
         _DATA.collections._items.append(self.collection)
 
@@ -756,6 +1097,13 @@ class FakeSceneList(FakeNamedList):
         self._items.remove(scene)
 
 
+class FakeTexture:
+    def __init__(self, name):
+        self.name = name
+        self.type = "CLOUDS"
+        self.users = 1
+
+
 class FakeData:
     def __init__(self):
         self.objects = FakeObjectList()
@@ -764,6 +1112,8 @@ class FakeData:
         self.collections = FakeNamedList(FakeCollection)
         self.worlds = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
         self.texts = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
+        self.textures = FakeNamedList(FakeTexture)
+        self.node_groups = FakeNamedList(FakeNodeGroup)
         self.scenes = FakeSceneList()
         self.is_dirty = False
         self.filepath = ""
@@ -776,7 +1126,11 @@ class FakeContext:
     def __init__(self):
         self.scene = None
         self.window = None
-        self.view_layer = types.SimpleNamespace(update=lambda: None)
+        self.mode = "OBJECT"
+        self.object = None
+        self.view_layer = types.SimpleNamespace(
+            update=lambda: None,
+            objects=types.SimpleNamespace(active=None))
         self.preferences = types.SimpleNamespace(addons={})
 
 
@@ -851,7 +1205,73 @@ class FakeOps:
             fbx=FakeOperator("fbx", ("filepath",), _export_handler),
             gltf=FakeOperator("gltf", ("filepath",), _export_handler),
         )
+        self.object = types.SimpleNamespace(
+            mode_set=FakeOperator("mode_set", ("mode",), self._mode_set),
+            join=FakeOperator("join", (), self._join),
+            modifier_apply=FakeOperator("modifier_apply", ("modifier",),
+                                        self._modifier_apply),
+        )
         self.render = types.SimpleNamespace(render=self._render)
+
+    def _mode_set(self, mode="OBJECT"):
+        context = sys.modules["bpy"].context
+        active = context.view_layer.objects.active
+        if active is None and mode != "OBJECT":
+            raise RuntimeError("Operator bpy.ops.object.mode_set.poll() failed, "
+                               "context is incorrect")
+        context.mode = {
+            "OBJECT": "OBJECT",
+            "EDIT": "EDIT_MESH",
+            "SCULPT": "SCULPT",
+            "POSE": "POSE",
+            "VERTEX_PAINT": "VERTEX_PAINT",
+            "WEIGHT_PAINT": "WEIGHT_PAINT",
+            "TEXTURE_PAINT": "TEXTURE_PAINT",
+            "PARTICLE_EDIT": "PARTICLE_EDIT",
+        }.get(mode, mode)
+        return {"FINISHED"}
+
+    def _modifier_apply(self, modifier):
+        context = sys.modules["bpy"].context
+        obj = context.view_layer.objects.active
+        if obj is None:
+            raise RuntimeError("no active object")
+        for candidate in list(obj.modifiers):
+            if candidate.name == modifier:
+                obj.modifiers.remove(candidate)
+                return {"FINISHED"}
+        raise RuntimeError("modifier " + modifier + " not found")
+
+    def _join(self):
+        context = sys.modules["bpy"].context
+        active = context.view_layer.objects.active
+        if active is None or active.data is None:
+            return {"CANCELLED"}
+        selected = [obj for obj in _DATA.objects if getattr(obj, "select", False)]
+        if active not in selected:
+            selected.append(active)
+        if len(selected) < 2:
+            return {"CANCELLED"}
+        verts = [(float(vertex.co[0]), float(vertex.co[1]), float(vertex.co[2]))
+                 for vertex in active.data.vertices]
+        faces = [tuple(polygon.vertices) for polygon in active.data.polygons]
+        for other in selected:
+            if other is active or other.data is None:
+                continue
+            offset = len(verts)
+            dx, dy, dz = other.location
+            for vertex in other.data.vertices:
+                verts.append((float(vertex.co[0]) + dx,
+                              float(vertex.co[1]) + dy,
+                              float(vertex.co[2]) + dz))
+            for polygon in other.data.polygons:
+                faces.append(tuple(offset + index for index in polygon.vertices))
+        active.data.from_pydata(verts, [], faces)
+        active.data.update()
+        for other in selected:
+            if other is not active:
+                _DATA.objects.remove(other, do_unlink=True)
+        return {"FINISHED"}
 
     def _save_mainfile(self, filepath):
         _write_blend(filepath)
@@ -957,6 +1377,10 @@ def reset_scene():
         _DATA.collections.remove(collection)
     for material in list(_DATA.materials):
         _DATA.materials.remove(material)
+    for group in list(_DATA.node_groups):
+        _DATA.node_groups.remove(group)
+    for texture in list(_DATA.textures):
+        _DATA.textures.remove(texture)
     for mesh in list(_DATA.meshes):
         _DATA.meshes.remove(mesh)
     for scene in list(_DATA.scenes)[1:]:
@@ -965,3 +1389,7 @@ def reset_scene():
     _DATA.filepath = ""
     _DATA.is_dirty = False
     _DATA.scenes[0].render = FakeRenderSettings()
+    context = sys.modules["bpy"].context
+    context.mode = "OBJECT"
+    context.object = None
+    context.view_layer.objects.active = None

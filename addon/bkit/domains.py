@@ -1405,3 +1405,15 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
     obj, checked = validate(target, domain, verb, props)
     result = DOMAINS[domain]["apply"](target, obj, verb, checked)
     return {"target": target, "domain": domain, "verb": verb, **result}
+
+# --------------------------------------------------------------- extensions
+# Domains that live in their own modules so this file's existing rows stay
+# untouched; registered at the end of the table, in module import order.
+from bkit import domains_geometry_nodes as _ext_geometry_nodes  # noqa: E402
+DOMAINS.update(_ext_geometry_nodes.DOMAINS)
+
+from bkit import domains_sculpt as _ext_sculpt  # noqa: E402
+DOMAINS.update(_ext_sculpt.DOMAINS)
+
+from bkit import domains_meshx as _ext_meshx  # noqa: E402
+DOMAINS.update(_ext_meshx.DOMAINS)
