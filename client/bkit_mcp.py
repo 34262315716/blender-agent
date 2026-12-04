@@ -36,14 +36,15 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read-only lookups: scene.list, object.get, object.modifiers.",
+        "description": "Read-only lookups: scene.list, object.get, object.modifiers, object.faces, object.edges.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {"type": "string", "enum": ["list", "get", "modifiers"]},
+                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges"]},
                 "name": {"type": "string"},
                 "limit": {"type": "integer"},
+                "offset": {"type": "integer"},
             },
             "required": ["target", "what"],
         },
@@ -88,12 +89,16 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render the active camera to a PNG and return it as base64.",
+        "description": "Render a camera to a PNG. Returns base64, or writes to path when given.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
+                "camera": {"type": "string"},
+                "engine": {"type": "string"},
+                "samples": {"type": "integer"},
+                "path": {"type": "string"},
             },
         },
     },

@@ -8,7 +8,7 @@ import bpy
 
 import json
 
-from bkit import domains, txn
+from bkit import domains, plan, txn
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -109,6 +109,33 @@ def cmd_query(args: dict) -> dict:
                 for m in obj.modifiers
             ],
         }
+    if target == "object" and what in ("faces", "edges"):
+        # Index listing for the selection sets that mesh.extrude/inset/bevel
+        # take; without it a caller cannot name the part it wants to edit.
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        obj = _object(name)
+        if obj.type != "MESH" or obj.data is None:
+            raise CommandError("E_BAD_ARGS", f"{name!r} is {obj.type}, not a MESH")
+        limit = args.get("limit", 200)
+        offset = args.get("offset", 0)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise CommandError("E_BAD_ARGS", "limit must be a positive integer")
+        if limit > 5000:
+            raise CommandError("E_BAD_ARGS", "limit must be at most 5000")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise CommandError("E_BAD_ARGS", "offset must be a non-negative integer")
+        elements = obj.data.polygons if what == "faces" else obj.data.edges
+        total = len(elements)
+        items = []
+        for index in range(offset, min(offset + limit, total)):
+            element = elements[index]
+            entry = {"index": index, "vertices": list(element.vertices)}
+            if what == "faces":
+                entry["material_index"] = element.material_index
+            items.append(entry)
+        return {"name": obj.name, "what": what, "total": total, "offset": offset, "items": items}
     raise CommandError("E_BAD_ARGS", f"unsupported query target/what: {target!r}/{what!r}")
 
 
@@ -205,59 +232,146 @@ def cmd_verify(args: dict) -> dict:
     passed = all(item["status"] == "pass" for item in results)
     return {"passed": passed, "results": results}
 
+def _see_camera(name: Any) -> Any:
+    if name is None:
+        return None
+    if not isinstance(name, str) or not name.strip():
+        raise CommandError("E_BAD_ARGS", "camera must be a non-empty object name")
+    found = bpy.data.objects.get(name.strip())
+    if found is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+    if found.type != "CAMERA":
+        raise CommandError("E_BAD_ARGS", f"{name!r} is {found.type}, not a CAMERA")
+    return found
+
+
+def _see_engine(scene: Any, name: Any) -> str:
+    if name is None:
+        return ""
+    if not isinstance(name, str) or not name.strip():
+        raise CommandError("E_BAD_ARGS", "engine must be a non-empty string")
+    value = name.strip()
+    try:
+        allowed = [item.identifier for item in scene.render.bl_rna.properties["engine"].enum_items]
+    except (AttributeError, KeyError):
+        allowed = []
+    if allowed and value not in allowed:
+        raise CommandError("E_BAD_ARGS", f"unknown engine {value!r}; use {allowed}")
+    return value
+
+
+def _see_samples(scene: Any, value: Any) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 65536):
+        raise CommandError("E_BAD_ARGS", "samples must be an integer within 1..65536")
+    engine = scene.render.engine
+    if "CYCLES" in engine:
+        cycles = getattr(scene, "cycles", None)
+        if cycles is None:
+            raise CommandError("E_BAD_ARGS", f"render engine {engine!r} has no samples setting")
+        cycles.samples = value
+        return
+    eevee = getattr(scene, "eevee", None)
+    if eevee is not None and hasattr(eevee, "taa_render_samples"):
+        eevee.taa_render_samples = value
+        return
+    raise CommandError("E_BAD_ARGS", f"render engine {engine!r} has no samples setting")
+
+
 def cmd_see(args: dict) -> dict:
-    """Render the scene camera to a PNG and return it base64 encoded."""
+    """Render a camera to a PNG (base64, or written to args.path)."""
     import base64
     import os
     import tempfile
 
     scene = bpy.context.scene
-    if scene.camera is None:
-        raise CommandError("E_NOT_FOUND", "scene has no active camera")
     width = args.get("width", 640)
     height = args.get("height", 480)
     if not isinstance(width, int) or not isinstance(height, int):
         raise CommandError("E_BAD_ARGS", "width and height must be integers")
     if not (64 <= width <= 2048 and 64 <= height <= 2048):
         raise CommandError("E_BAD_ARGS", "width and height must be within 64..2048")
+    camera = _see_camera(args.get("camera"))
+    engine = _see_engine(scene, args.get("engine"))
+    samples = args.get("samples")
+    if samples is not None:
+        _see_samples(scene, samples)
+    out_path = args.get("path")
+    if out_path is not None:
+        out_path = plan.absolute_path(out_path, "path")
+        directory = os.path.dirname(out_path)
+        if directory and not os.path.isdir(directory):
+            raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
+    if camera is None and scene.camera is None:
+        raise CommandError("E_NOT_FOUND", "scene has no active camera")
+    eevee = getattr(scene, "eevee", None)
+    cycles = getattr(scene, "cycles", None)
     saved = {
         "x": scene.render.resolution_x,
         "y": scene.render.resolution_y,
         "pct": scene.render.resolution_percentage,
         "fmt": scene.render.image_settings.file_format,
         "path": scene.render.filepath,
+        "camera": scene.camera,
+        "engine": scene.render.engine,
+        "eevee_samples": getattr(eevee, "taa_render_samples", None),
+        "cycles_samples": getattr(cycles, "samples", None),
     }
+    temporary = ""
+    data = b""
     try:
         scene.render.resolution_x = width
         scene.render.resolution_y = height
         scene.render.resolution_percentage = 100
         scene.render.image_settings.file_format = "PNG"
-        handle, path = tempfile.mkstemp(suffix=".png", prefix="bkit_see_")
-        os.close(handle)
-        try:
-            scene.render.filepath = path
-            bpy.ops.render.render(write_still=True)
-            with open(path, "rb") as stream:
-                data = stream.read()
-        finally:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+        if camera is not None:
+            scene.camera = camera
+        if engine:
+            scene.render.engine = engine
+        if samples is not None:
+            _see_samples(scene, samples)
+        if out_path:
+            written = out_path
+        else:
+            handle, written = tempfile.mkstemp(suffix=".png", prefix="bkit_see_")
+            os.close(handle)
+            temporary = written
+        scene.render.filepath = written
+        bpy.ops.render.render(write_still=True)
+        with open(written, "rb") as stream:
+            data = stream.read()
     finally:
         scene.render.resolution_x = saved["x"]
         scene.render.resolution_y = saved["y"]
         scene.render.resolution_percentage = saved["pct"]
         scene.render.image_settings.file_format = saved["fmt"]
         scene.render.filepath = saved["path"]
+        scene.camera = saved["camera"]
+        scene.render.engine = saved["engine"]
+        if saved["eevee_samples"] is not None:
+            eevee.taa_render_samples = saved["eevee_samples"]
+        if saved["cycles_samples"] is not None:
+            cycles.samples = saved["cycles_samples"]
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
     if not data.startswith(b"\x89PNG"):
         raise CommandError("E_INTERNAL", "render did not produce a PNG")
-    return {
-        "image": base64.b64encode(data).decode("ascii"),
+    result = {
         "bytes": len(data),
         "width": width,
         "height": height,
+        "camera": scene.camera.name if scene.camera else None,
+        "engine": saved["engine"] if not engine else engine,
     }
+    if samples is not None:
+        result["samples"] = samples
+    if out_path:
+        result.update(path=out_path, mtime=os.path.getmtime(out_path))
+        return result
+    result["image"] = base64.b64encode(data).decode("ascii")
+    return result
 
 def cmd_exec(args: dict) -> dict:
     """Escape hatch. Disabled unless the user turns it on in preferences."""

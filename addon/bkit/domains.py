@@ -6,12 +6,14 @@ declares its property types so a caller cannot silently pass a typo.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+import os
+from typing import Any
 
 import bmesh
 import bpy
-from mathutils import Vector
+from mathutils import Matrix, Quaternion, Vector
 
+from bkit import plan
 from bkit.protocol import CommandError
 
 Vec3 = "vec3"
@@ -70,9 +72,40 @@ def _set_props(target: Any, props: dict, skip: set[str]) -> list[str]:
             continue
         if not hasattr(target, key):
             raise CommandError("E_BAD_ARGS", f"{type(target).__name__} has no property {key!r}")
-        setattr(target, key, value)
+        try:
+            setattr(target, key, value)
+        except (TypeError, ValueError, AttributeError) as exc:
+            # A wrong enum/value used to surface as an opaque E_INTERNAL from
+            # the socket layer; it is an argument error, so name it.
+            raise CommandError("E_BAD_ARGS",
+                               f"cannot set {type(target).__name__}.{key}: {exc}") from exc
         applied.append(key)
     return applied
+
+
+def _lookup_ref(kind: str, name: str, where: str) -> Any:
+    """Resolve a datablock name for a modifier/constraint property."""
+    if kind == plan.REF_COLLECTION:
+        found = bpy.data.collections.get(name)
+        label = "collection"
+    else:
+        found = bpy.data.objects.get(name)
+        label = "object"
+    if found is None:
+        raise CommandError("E_NOT_FOUND", f"{where}: no {label} named {name!r}")
+    return found
+
+
+def _link_object(obj: Any, collection_name: str = "") -> str:
+    """Link a new object into the named collection (scene collection by default)."""
+    if collection_name:
+        collection = bpy.data.collections.get(collection_name)
+        if collection is None:
+            raise CommandError("E_NOT_FOUND", f"no collection named {collection_name!r}")
+    else:
+        collection = bpy.context.scene.collection
+    collection.objects.link(obj)
+    return collection.name
 
 
 # ------------------------------------------------------------------ transform
@@ -105,6 +138,16 @@ def _modifier_find(obj: Any, name: str) -> Any:
     raise CommandError("E_NOT_FOUND", f"{obj.name!r} has no modifier {name!r}")
 
 
+def _modifier_settings(modifier: Any, props: dict) -> tuple[dict, list[str], list[dict]]:
+    """Normalize modifier props and turn object/collection names into datablocks."""
+    normalized, notes = plan.modifier_props(modifier.type, props)
+    normalized, refs = plan.resolve_refs(
+        normalized, plan.MODIFIER_REFS.get(modifier.type, {}), _lookup_ref,
+        owner=f"modifier {modifier.name!r}",
+    )
+    return normalized, notes, refs
+
+
 def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     name = props.pop("name", "")
     if verb == "add":
@@ -114,12 +157,16 @@ def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         if kind not in MODIFIER_TYPES:
             raise CommandError("E_BAD_ARGS", f"unsupported modifier type {kind!r}; see bkit_catalog")
         modifier = obj.modifiers.new(name or kind.title(), kind)
-        applied = _set_props(modifier, dict(props), set())
-        return {"name": modifier.name, "type": modifier.type, "set": applied}
+        settings, notes, refs = _modifier_settings(modifier, dict(props))
+        applied = _set_props(modifier, settings, set())
+        return {"name": modifier.name, "type": modifier.type, "set": applied,
+                "refs": refs, "normalized": notes}
     modifier = _modifier_find(obj, name)
     if verb == "set":
-        applied = _set_props(modifier, dict(props), set())
-        return {"name": modifier.name, "type": modifier.type, "set": applied}
+        settings, notes, refs = _modifier_settings(modifier, dict(props))
+        applied = _set_props(modifier, settings, set())
+        return {"name": modifier.name, "type": modifier.type, "set": applied,
+                "refs": refs, "normalized": notes}
     if verb == "remove":
         removed = modifier.name
         obj.modifiers.remove(modifier)
@@ -164,15 +211,38 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         if bpy.data.objects.get(target) is not None:
             raise CommandError("E_CONFLICT", f"an object named {target!r} already exists")
         kind = props.get("type", "MESH")
+        payload = plan.parse_mesh(props)
+        if payload is not None and kind != "MESH":
+            raise CommandError("E_BAD_ARGS", f"verts/faces build a MESH, not a {kind}")
+        collection_name = str(props.get("collection", ""))
+        if collection_name and bpy.data.collections.get(collection_name) is None:
+            # Fail before any datablock exists, so a typo leaves no orphan.
+            raise CommandError("E_NOT_FOUND", f"no collection named {collection_name!r}")
         data = None
+        counts = None
         if kind == "MESH":
             data = bpy.data.meshes.new(target)
-            _fill_shape(data, str(props.get("shape", "cube")), float(props.get("size", 1.0)))
+            if payload is None:
+                _fill_shape(data, str(props.get("shape", "cube")), float(props.get("size", 1.0)))
+            else:
+                verts, edges, faces = payload
+                data.from_pydata(verts, edges, faces)
+                data.validate(verbose=False)
+                data.update()
+                counts = {"verts": len(data.vertices), "edges": len(data.edges),
+                          "faces": len(data.polygons)}
         created = bpy.data.objects.new(target, data)
         if "location" in props:
             created.location = props["location"]
-        bpy.context.scene.collection.objects.link(created)
-        return {"created": created.name, "type": kind}
+        if "rotation" in props:
+            created.rotation_euler = props["rotation"]
+        if "scale" in props:
+            created.scale = props["scale"]
+        linked = _link_object(created, collection_name)
+        result = {"created": created.name, "type": kind, "collection": linked}
+        if counts is not None:
+            result.update(counts, source="verts")
+        return result
     if verb == "rename":
         new_name = props["name"]
         if bpy.data.objects.get(new_name) is not None:
@@ -184,11 +254,12 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         bpy.data.objects.remove(obj, do_unlink=True)
         return {"deleted": target}
     if verb == "duplicate":
+        collection_name = str(props.get("collection", ""))
         copy = obj.copy()
         if obj.data is not None:
             copy.data = obj.data.copy()
-        bpy.context.scene.collection.objects.link(copy)
-        return {"duplicated": copy.name}
+        linked = _link_object(copy, collection_name)
+        return {"duplicated": copy.name, "collection": linked}
     raise CommandError("E_BAD_ARGS", f"unsupported object verb {verb!r}")
 
 
@@ -202,16 +273,24 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     mesh = bmesh.new()
     try:
         mesh.from_mesh(obj.data)
+        mesh.faces.ensure_lookup_table()
+        mesh.edges.ensure_lookup_table()
+        # An optional index list restricts the edit to part of the mesh; the
+        # indices are the ones bkit_query / object.create handed out.
+        face_ids = plan.index_selection(props.get("faces"), len(mesh.faces), "faces")
+        edge_ids = plan.index_selection(props.get("edges"), len(mesh.edges), "edges")
+        faces = [mesh.faces[index] for index in face_ids] if face_ids is not None else list(mesh.faces)
+        edges = [mesh.edges[index] for index in edge_ids] if edge_ids is not None else list(mesh.edges)
         if verb == "extrude":
             offset = Vector(props.get("offset", (0.0, 0.0, 0.0)))
-            grown = bmesh.ops.extrude_face_region(mesh, geom=list(mesh.faces))
+            grown = bmesh.ops.extrude_face_region(mesh, geom=faces)
             moved = [item for item in grown["geom"] if isinstance(item, bmesh.types.BMVert)]
             if offset.length > 0:
                 bmesh.ops.translate(mesh, verts=moved, vec=offset)
         elif verb == "bevel":
             bmesh.ops.bevel(
                 mesh,
-                geom=list(mesh.edges),
+                geom=edges,
                 offset=float(props.get("width", 0.01)),
                 segments=int(props.get("segments", 1)),
                 affect="EDGES",
@@ -220,12 +299,12 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         elif verb == "inset":
             bmesh.ops.inset_region(
                 mesh,
-                faces=list(mesh.faces),
+                faces=faces,
                 thickness=float(props.get("thickness", 0.01)),
                 use_even_offset=True,
             )
         elif verb == "triangulate":
-            bmesh.ops.triangulate(mesh, faces=list(mesh.faces))
+            bmesh.ops.triangulate(mesh, faces=faces)
         else:
             raise CommandError("E_BAD_ARGS", f"unsupported mesh verb {verb!r}")
         mesh.to_mesh(obj.data)
@@ -234,10 +313,37 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     obj.data.update()
     after = [len(obj.data.vertices), len(obj.data.polygons)]
     return {"before": {"verts": before[0], "faces": before[1]},
-            "after": {"verts": after[0], "faces": after[1]}}
+            "after": {"verts": after[0], "faces": after[1]},
+            "selection": {"faces": len(faces), "edges": len(edges)} if face_ids or edge_ids else None}
 
 
 # ------------------------------------------------------------------- material
+
+
+def _principled_node(material: Any) -> Any:
+    """Return the Principled BSDF, creating and wiring one if the tree has none."""
+    tree = material.node_tree
+    if tree is None:
+        material.use_nodes = True
+        tree = material.node_tree
+    for node in tree.nodes:
+        if node.type == "BSDF_PRINCIPLED":
+            return node
+    node = tree.nodes.new("ShaderNodeBsdfPrincipled")
+    output = None
+    for candidate in tree.nodes:
+        if candidate.type == "OUTPUT_MATERIAL":
+            output = candidate
+            break
+    if output is None:
+        output = tree.nodes.new("ShaderNodeOutputMaterial")
+    surface = output.inputs.get("Surface")
+    if surface is not None and not surface.links:
+        tree.links.new(node.outputs["BSDF"], surface)
+    return node
+
+
+MATERIAL_SOCKETS = {"metallic": "Metallic", "roughness": "Roughness", "alpha": "Alpha"}
 
 
 def _material_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -246,18 +352,29 @@ def _material_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_CONFLICT", f"a material named {target!r} already exists")
         material = bpy.data.materials.new(target)
         material.use_nodes = True
+        node = _principled_node(material)
+        rgba = None
         color = props.get("color")
         if color is not None:
-            node = None
-            for candidate in material.node_tree.nodes:
-                if candidate.type == "BSDF_PRINCIPLED":
-                    node = candidate
-                    break
-            if node is None:
-                raise CommandError("E_INTERNAL", "new material has no Principled BSDF")
-            rgba = list(color) + [1.0] if len(color) == 3 else list(color)
+            rgba = [float(value) for value in color] + [1.0]
             node.inputs["Base Color"].default_value = rgba
-        return {"created": material.name, "color": list(color) if color else None}
+        params = plan.material_params(props)
+        applied = []
+        for key, socket_name in MATERIAL_SOCKETS.items():
+            if key not in params:
+                continue
+            socket = node.inputs.get(socket_name)
+            if socket is None:
+                raise CommandError("E_BAD_ARGS", f"Principled BSDF has no input {socket_name!r}")
+            socket.default_value = params[key]
+            applied.append(key)
+        if "alpha" in params and hasattr(material, "surface_render_method"):
+            material.surface_render_method = "BLENDED" if params["alpha"] < 1.0 else "DITHERED"
+        # color keeps its old three-component shape; color_rgba is the value
+        # actually written into the Base Color socket.
+        return {"created": material.name,
+                "color": list(color) if color is not None else None,
+                "color_rgba": rgba, "principled": node.name, "set": applied}
     if verb == "assign":
         name = props["name"]
         material = bpy.data.materials.get(name)
@@ -300,13 +417,21 @@ def _constraint_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         constraint = obj.constraints.new(kind)
         if "name" in props:
             constraint.name = props.pop("name")
-        applied = _set_props(constraint, dict(props), set())
-        return {"name": constraint.name, "type": constraint.type, "set": applied}
+        settings, refs = plan.resolve_refs(
+            dict(props), plan.CONSTRAINT_REFS, _lookup_ref,
+            owner=f"constraint {constraint.name!r}",
+        )
+        applied = _set_props(constraint, settings, set())
+        return {"name": constraint.name, "type": constraint.type, "set": applied, "refs": refs}
     name = props.pop("name", "")
     constraint = _constraint_find(obj, name)
     if verb == "set":
-        applied = _set_props(constraint, dict(props), set())
-        return {"name": constraint.name, "type": constraint.type, "set": applied}
+        settings, refs = plan.resolve_refs(
+            dict(props), plan.CONSTRAINT_REFS, _lookup_ref,
+            owner=f"constraint {constraint.name!r}",
+        )
+        applied = _set_props(constraint, settings, set())
+        return {"name": constraint.name, "type": constraint.type, "set": applied, "refs": refs}
     if verb == "remove":
         obj.constraints.remove(constraint)
         return {"removed": name}
@@ -359,32 +484,290 @@ def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 IO_FORMATS = ("obj", "fbx", "gltf", "stl")
 
 
+def _import_operator(fmt: str) -> Any:
+    if fmt == "obj":
+        return bpy.ops.wm.obj_import
+    if fmt == "fbx":
+        return bpy.ops.import_scene.fbx
+    if fmt == "gltf":
+        return bpy.ops.import_scene.gltf
+    return bpy.ops.wm.stl_import
+
+
+def _export_operator(fmt: str) -> Any:
+    if fmt == "obj":
+        return bpy.ops.wm.obj_export
+    if fmt == "fbx":
+        return bpy.ops.export_scene.fbx
+    if fmt == "gltf":
+        return bpy.ops.export_scene.gltf
+    return bpy.ops.wm.stl_export
+
+
+def _supported_kwargs(operator: Any, kwargs: dict) -> dict:
+    """Drop keywords the installed Blender does not declare (version drift)."""
+    try:
+        allowed = set(operator.get_rna_type().properties.keys())
+    except (AttributeError, RuntimeError):
+        return kwargs
+    return {key: value for key, value in kwargs.items() if key in allowed}
+
+
+def _rotation_matrix(obj: Any) -> Any:
+    mode = getattr(obj, "rotation_mode", "XYZ")
+    if mode == "QUATERNION":
+        return obj.rotation_quaternion.to_matrix().to_4x4()
+    if mode == "AXIS_ANGLE":
+        angle = obj.rotation_axis_angle[0]
+        axis = Vector(obj.rotation_axis_angle[1:4])
+        return Quaternion(axis, angle).to_matrix().to_4x4()
+    return obj.rotation_euler.to_matrix().to_4x4()
+
+
+def _bake_import_transform(names: list[str]) -> tuple[list[str], list[dict]]:
+    """Fold imported rotation/scale into the vertices, keeping location.
+
+    OBJ/FBX importers answer a Y-up file with a +90 degree object rotation.
+    Leaving it on the object makes every later mesh computation run in a
+    tilted frame, so bake rotation+scale into the mesh data and leave the
+    object's origin where the file put it.
+    """
+    applied: list[str] = []
+    skipped: list[dict] = []
+    identity = Matrix.Identity(4)
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            continue
+        if obj.type != "MESH" or obj.data is None:
+            skipped.append({"name": name, "reason": f"{obj.type} carries no mesh data"})
+            continue
+        if getattr(obj.data, "shape_keys", None) is not None:
+            skipped.append({"name": name, "reason": "shape keys"})
+            continue
+        basis = _rotation_matrix(obj) @ Matrix.Diagonal(Vector(obj.scale).to_4d())
+        if max(abs(basis[row][col] - identity[row][col])
+               for row in range(4) for col in range(4)) < 1e-9:
+            continue
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        obj.data.transform(basis)
+        obj.data.update()
+        mode = getattr(obj, "rotation_mode", "XYZ")
+        if mode == "QUATERNION":
+            obj.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        elif mode == "AXIS_ANGLE":
+            obj.rotation_axis_angle = (0.0, 0.0, 1.0, 0.0)
+        obj.rotation_euler = (0.0, 0.0, 0.0)
+        obj.scale = (1.0, 1.0, 1.0)
+        applied.append(name)
+    return applied, skipped
+
+
+def _file_size(path: str) -> int | None:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
 def _io_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     path = props["path"]
     fmt = str(props.get("format", "obj"))
     if fmt not in IO_FORMATS:
         raise CommandError("E_BAD_ARGS", f"unsupported format {fmt!r}; use {list(IO_FORMATS)}")
     if verb == "export":
-        if fmt == "obj":
-            bpy.ops.wm.obj_export(filepath=path)
-        elif fmt == "fbx":
-            bpy.ops.export_scene.fbx(filepath=path)
-        elif fmt == "gltf":
-            bpy.ops.export_scene.gltf(filepath=path)
-        else:
-            bpy.ops.wm.stl_export(filepath=path)
-        return {"exported": path, "format": fmt}
+        operator = _export_operator(fmt)
+        kwargs = _supported_kwargs(operator, {"filepath": path})
+        operator(**kwargs)
+        size = _file_size(path)
+        return {"exported": path, "format": fmt, "bytes": size}
     if verb == "import":
-        if fmt == "obj":
-            bpy.ops.wm.obj_import(filepath=path)
-        elif fmt == "fbx":
-            bpy.ops.import_scene.fbx(filepath=path)
-        elif fmt == "gltf":
-            bpy.ops.import_scene.gltf(filepath=path)
-        else:
-            bpy.ops.wm.stl_import(filepath=path)
-        return {"imported": path, "format": fmt}
+        axis = plan.import_axis_kwargs(fmt, props)
+        before = set(bpy.data.objects.keys())
+        operator = _import_operator(fmt)
+        operator(**_supported_kwargs(operator, {"filepath": path, **axis}))
+        names = [name for name in bpy.data.objects.keys() if name not in before]
+        applied: list[str] = []
+        skipped: list[dict] = []
+        if props.get("apply_rotation", True):
+            applied, skipped = _bake_import_transform(names)
+        return {"imported": path, "format": fmt, "objects": names, "axis": axis or None,
+                "rotation_applied": applied, "skipped": skipped}
     raise CommandError("E_BAD_ARGS", f"unsupported io verb {verb!r}")
+
+# ----------------------------------------------------------------- collection
+
+
+def _collection_get(name: str) -> Any:
+    collection = bpy.data.collections.get(name)
+    if collection is None:
+        raise CommandError("E_NOT_FOUND", f"no collection named {name!r}")
+    return collection
+
+
+def _collection_parent(collection: Any) -> str | None:
+    for candidate in bpy.data.collections:
+        for child in candidate.children:
+            if child == collection:
+                return candidate.name
+    return None
+
+
+def _collection_descendants(collection: Any):
+    for child in collection.children:
+        yield child
+        yield from _collection_descendants(child)
+
+
+def _collection_summary(collection: Any) -> dict:
+    return {
+        "name": collection.name,
+        "parent": _collection_parent(collection),
+        "objects": len(collection.objects),
+        "children": [child.name for child in collection.children],
+        "hide_viewport": bool(collection.hide_viewport),
+        "hide_render": bool(collection.hide_render),
+    }
+
+
+def _collection_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "list":
+        return {"collections": [_collection_summary(collection) for collection in bpy.data.collections],
+                "scene": bpy.context.scene.collection.name}
+    if verb == "create":
+        if not target:
+            raise CommandError("E_BAD_ARGS", "collection create needs a name")
+        if bpy.data.collections.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"a collection named {target!r} already exists")
+        parent_name = str(props.get("parent", ""))
+        parent = _collection_get(parent_name) if parent_name else bpy.context.scene.collection
+        collection = bpy.data.collections.new(target)
+        parent.children.link(collection)
+        return {"created": collection.name, "parent": parent.name, "objects": 0}
+    collection = _collection_get(target)
+    if verb in ("assign", "unlink", "move"):
+        names = plan.object_names(props)
+        linked: list[str] = []
+        unlinked: list[str] = []
+        moved: list[str] = []
+        skipped: list[str] = []
+        for name in names:
+            item = _object(name)
+            if verb == "move":
+                if item.name not in collection.objects:
+                    collection.objects.link(item)
+                for other in list(item.users_collection):
+                    if other != collection:
+                        other.objects.unlink(item)
+                moved.append(name)
+                continue
+            if item.name in collection.objects:
+                if verb == "unlink":
+                    collection.objects.unlink(item)
+                    unlinked.append(name)
+                else:
+                    skipped.append(name)
+                continue
+            if verb == "assign":
+                collection.objects.link(item)
+                linked.append(name)
+            else:
+                skipped.append(name)
+        return {"collection": collection.name, "linked": linked, "unlinked": unlinked,
+                "moved": moved, "skipped": skipped, "objects": len(collection.objects)}
+    if verb == "set_visible":
+        applied: dict[str, bool] = {}
+        if "viewport" in props:
+            collection.hide_viewport = not props["viewport"]
+            applied["viewport"] = bool(props["viewport"])
+        if "render" in props:
+            collection.hide_render = not props["render"]
+            applied["render"] = bool(props["render"])
+        if not applied:
+            raise CommandError("E_BAD_ARGS", "set_visible needs viewport and/or render")
+        touched = [collection.name]
+        if props.get("children"):
+            for child in _collection_descendants(collection):
+                if "viewport" in applied:
+                    child.hide_viewport = collection.hide_viewport
+                if "render" in applied:
+                    child.hide_render = collection.hide_render
+                touched.append(child.name)
+        return {"collection": collection.name, "applied": applied, "touched": touched}
+    if verb == "delete":
+        kept = [item.name for item in collection.objects]
+        if kept and not props.get("force"):
+            raise CommandError("E_CONFLICT",
+                               f"collection {collection.name!r} still holds {len(kept)} objects; "
+                               "pass force=true")
+        removed = collection.name
+        bpy.data.collections.remove(collection)
+        return {"removed": removed, "objects_kept": kept}
+    raise CommandError("E_BAD_ARGS", f"unsupported collection verb {verb!r}")
+
+
+# ----------------------------------------------------------------------- file
+
+
+def _check_directory(path: str) -> None:
+    directory = os.path.dirname(path)
+    if directory and not os.path.isdir(directory):
+        raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
+
+
+def _new_file(empty: bool) -> None:
+    try:
+        bpy.ops.wm.read_homefile(use_empty=empty, load_ui=False)
+    except BaseException:  # noqa: BLE001 - the socket may be gone by design
+        pass
+
+
+def _schedule_new_file(empty: bool) -> bool:
+    """Reload as a new file *after* the response leaves the socket.
+
+    read_homefile reloads prefs and scripts, which stops and restarts this
+    add-on (and its server); deferring keeps the reply from being lost.
+    """
+    try:
+        handle = bpy.app.timers.register(lambda: (_new_file(empty), None)[1], first_interval=0.15)
+    except (AttributeError, RuntimeError):
+        return False
+    return handle is not None
+
+
+def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "save":
+        path = str(props.get("path") or bpy.data.filepath or "")
+        if not path:
+            raise CommandError("E_BAD_ARGS", "this .blend has no path yet; use file.save_as")
+        path = plan.absolute_path(path, "path")
+        _check_directory(path)
+        before = bpy.data.filepath
+        existed = os.path.exists(path)
+        bpy.ops.wm.save_mainfile(filepath=path)
+        return {"saved": path, "bytes": _file_size(path), "existed": existed,
+                "previous": before or None}
+    if verb == "save_as":
+        path = plan.absolute_path(props.get("path"), "path")
+        _check_directory(path)
+        existed = os.path.exists(path)
+        copy = bool(props.get("copy", False))
+        if existed and not copy and not props.get("overwrite"):
+            raise CommandError("E_CONFLICT", f"{path} exists; pass overwrite=true or copy=true")
+        before = bpy.data.filepath
+        bpy.ops.wm.save_as_mainfile(filepath=path, copy=copy,
+                                    relative_remap=bool(props.get("relative", True)))
+        return {"saved": path, "bytes": _file_size(path), "existed": existed,
+                "copy": copy, "previous": before or None}
+    if verb == "new":
+        plan.require_discard_unsaved(bool(bpy.data.is_dirty), props.get("discard_unsaved"))
+        empty = bool(props.get("empty", True))
+        scheduled = _schedule_new_file(empty)
+        return {"reload_scheduled": scheduled, "empty": empty,
+                "note": "the file reloads right after this response; the bridge reconnects in about a second"}
+    raise CommandError("E_BAD_ARGS", f"unsupported file verb {verb!r}")
+
 
 # ------------------------------------------------------------------ animation
 
@@ -462,6 +845,41 @@ def _node_tree_of(target: str) -> Any:
     return material.node_tree
 
 
+NODE_NAME_ALIASES = {
+    "principled bsdf": "BSDF_PRINCIPLED",
+    "principled": "BSDF_PRINCIPLED",
+    "material output": "OUTPUT_MATERIAL",
+    "output": "OUTPUT_MATERIAL",
+}
+
+
+def _node_locate(tree: Any, props: dict) -> Any:
+    """Find a node by exact name, a common alias, or an explicit node_type."""
+    name = props.get("name", "")
+    if name:
+        node = tree.nodes.get(name)
+        if node is not None:
+            return node
+        alias = NODE_NAME_ALIASES.get(str(name).strip().lower())
+        if alias:
+            matches = [candidate for candidate in tree.nodes if candidate.type == alias]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                raise CommandError("E_BAD_ARGS",
+                                   f"{len(matches)} {alias} nodes; pass the exact name")
+    kind = props.get("node_type", "")
+    if kind:
+        matches = [candidate for candidate in tree.nodes if candidate.type == kind]
+        if len(matches) == 1:
+            return matches[0]
+        if not matches:
+            raise CommandError("E_NOT_FOUND", f"no node of type {kind!r}")
+        raise CommandError("E_BAD_ARGS", f"{len(matches)} nodes of type {kind!r}; pass the exact name")
+    available = ", ".join(sorted(node.name for node in tree.nodes)) or "none"
+    raise CommandError("E_NOT_FOUND", f"no node named {name!r}; nodes: {available}")
+
+
 def _node_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     tree = _node_tree_of(target)
     if verb == "list":
@@ -496,9 +914,7 @@ def _node_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_BAD_ARGS", f"node {to_node.name!r} has no input {props['to_socket']!r}")
         tree.links.new(from_socket, to_socket)
         return {"linked": [from_node.name, props["from_socket"], to_node.name, props["to_socket"]]}
-    node = tree.nodes.get(props.get("name", ""))
-    if node is None:
-        raise CommandError("E_NOT_FOUND", f"no node named {props.get('name')!r}")
+    node = _node_locate(tree, props)
     if verb == "remove":
         removed = node.name
         tree.nodes.remove(node)
@@ -506,7 +922,7 @@ def _node_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "set":
         applied = []
         for key, value in props.items():
-            if key == "name":
+            if key in ("name", "node_type"):
                 continue
             socket = node.inputs.get(key)
             if socket is not None:
@@ -639,6 +1055,49 @@ SCENE_RENDER_PROPS = {
 
 
 def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "list":
+        return {
+            "scenes": [
+                {"name": scene.name,
+                 "objects": len(scene.objects),
+                 "engine": scene.render.engine,
+                 "camera": scene.camera.name if scene.camera else None,
+                 "active": scene == bpy.context.scene}
+                for scene in bpy.data.scenes
+            ],
+            "active": bpy.context.scene.name,
+        }
+    if verb == "create":
+        if not target:
+            raise CommandError("E_BAD_ARGS", "scene create needs a name")
+        if bpy.data.scenes.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"a scene named {target!r} already exists")
+        created = bpy.data.scenes.new(target)
+        window = getattr(bpy.context, "window", None)
+        active = False
+        if props.get("activate", True) and window is not None:
+            window.scene = created
+            active = True
+        return {"created": created.name, "active": active, "objects": 0}
+    if verb == "delete":
+        doomed = bpy.data.scenes.get(target) if target else None
+        if doomed is None:
+            raise CommandError("E_NOT_FOUND", f"no scene named {target!r}")
+        if len(bpy.data.scenes) <= 1:
+            raise CommandError("E_CONFLICT", "cannot remove the last scene")
+        if doomed == bpy.context.scene:
+            if not props.get("force"):
+                raise CommandError("E_CONFLICT",
+                                   "refusing to remove the active scene; pass force=true")
+            window = getattr(bpy.context, "window", None)
+            if window is not None:
+                for other in bpy.data.scenes:
+                    if other != doomed:
+                        window.scene = other
+                        break
+        removed = doomed.name
+        bpy.data.scenes.remove(doomed)
+        return {"removed": removed}
     scene = bpy.data.scenes.get(target) if target else bpy.context.scene
     if scene is None:
         raise CommandError("E_NOT_FOUND", f"no scene named {target!r}")
@@ -661,6 +1120,53 @@ def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"scene": scene.name, "before": before, "after": after}
     raise CommandError("E_BAD_ARGS", f"unsupported scene verb {verb!r}")
 
+# ------------------------------------------------------------------ precheck
+#
+# validate() runs before apply() for single steps and for txn dry runs, so a
+# step that would fail on its arguments is rejected without touching the
+# scene. These checks only look at props; datablock existence is still
+# resolved in apply().
+
+
+def _object_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "create":
+        plan.parse_mesh(props)
+
+
+def _modifier_precheck(target: str, verb: str, props: dict) -> None:
+    if verb != "add":
+        return
+    kind = str(props.get("type", ""))
+    if not kind:
+        raise CommandError("E_BAD_ARGS", "modifier add needs a type")
+    if kind not in MODIFIER_TYPES:
+        raise CommandError("E_BAD_ARGS", f"unsupported modifier type {kind!r}; see bkit_catalog")
+    plan.modifier_props(kind, {key: value for key, value in props.items()
+                               if key not in ("type", "name")})
+
+
+def _material_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "create":
+        plan.material_params(props)
+
+
+def _collection_precheck(target: str, verb: str, props: dict) -> None:
+    if verb in ("assign", "unlink", "move"):
+        plan.object_names(props)
+
+
+def _io_precheck(target: str, verb: str, props: dict) -> None:
+    if "path" not in props:
+        raise CommandError("E_BAD_ARGS", "io needs a path")
+    if verb == "import":
+        plan.import_axis_kwargs(str(props.get("format", "obj")), props)
+
+
+def _file_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "save_as" or (verb == "save" and "path" in props):
+        plan.absolute_path(props.get("path"), "path")
+
+
 # -------------------------------------------------------------------- domains
 
 DOMAINS: dict[str, dict] = {
@@ -677,38 +1183,43 @@ DOMAINS: dict[str, dict] = {
             "remove": {"name": Str},
             "move": {"name": Str, "index": Int},
         },
+        "precheck": _modifier_precheck,
         "apply": _modifier_apply,
     },
     "object": {
-        "label": "Object lifecycle (create, rename, delete, duplicate)",
+        "label": "Object lifecycle (create from a primitive or verts+faces, rename, delete, duplicate)",
         "verbs": {
-            "create": {"type": Str, "location": Vec3, "shape": Str, "size": Float},
+            "create": {"type": Str, "location": Vec3, "rotation": Vec3, "scale": Vec3,
+                       "shape": Str, "size": Float, "collection": Str,
+                       "verts": Any_, "faces": Any_, "edges": Any_},
             "rename": {"name": Str},
             "delete": {},
-            "duplicate": {},
+            "duplicate": {"collection": Str},
         },
         "no_target_verbs": ("create",),
+        "precheck": _object_precheck,
         "apply": _object_apply,
     },
     "mesh": {
-        "label": "Mesh topology edits on all faces/edges (extrude, bevel, inset, triangulate)",
+        "label": "Mesh topology edits (extrude, bevel, inset, triangulate) on all or selected elements",
         "verbs": {
-            "extrude": {"offset": Vec3},
-            "bevel": {"width": Float, "segments": Int},
-            "inset": {"thickness": Float},
-            "triangulate": {},
+            "extrude": {"offset": Vec3, "faces": Any_},
+            "bevel": {"width": Float, "segments": Int, "edges": Any_},
+            "inset": {"thickness": Float, "faces": Any_},
+            "triangulate": {"faces": Any_},
         },
         "apply": _mesh_apply,
     },
     "material": {
         "label": "Materials (create a Principled material, assign, clear slots)",
         "verbs": {
-            "create": {"color": Vec3},
+            "create": {"color": Vec3, "metallic": Float, "roughness": Float, "alpha": Float},
             "assign": {"name": Str},
             "clear": {},
             "remove": {},
         },
         "no_target_verbs": ("create", "remove"),
+        "precheck": _material_precheck,
         "apply": _material_apply,
     },
     "constraint": {
@@ -724,10 +1235,12 @@ DOMAINS: dict[str, dict] = {
         "label": "Import and export (obj, fbx, gltf, stl)",
         "verbs": {
             "export": {"format": Str, "path": Str},
-            "import": {"format": Str, "path": Str},
+            "import": {"format": Str, "path": Str, "axis_forward": Str, "axis_up": Str,
+                       "apply_rotation": Bool},
         },
         "target_kind": "file",
         "no_target_verbs": ("export", "import"),
+        "precheck": _io_precheck,
         "apply": _io_apply,
     },
     "animation": {
@@ -746,8 +1259,8 @@ DOMAINS: dict[str, dict] = {
             "add": {"type": Str, "name": Str, "location": Vec3},
             "link": {"from_node": Str, "from_socket": Str, "to_node": Str, "to_socket": Str,
                      "from_node_type": Str, "to_node_type": Str},
-            "set": {"name": Str, "*": Any_},
-            "remove": {"name": Str},
+            "set": {"name": Str, "node_type": Str, "*": Any_},
+            "remove": {"name": Str, "node_type": Str},
             "list": {},
         },
         "target_kind": "material",
@@ -787,11 +1300,44 @@ DOMAINS: dict[str, dict] = {
         "apply": _world_apply,
     },
     "scene": {
-        "label": "Scene render settings (engine, resolution, samples, filepath)",
-        "verbs": {"set": SCENE_RENDER_PROPS},
+        "label": "Scenes (render settings, create, list, delete)",
+        "verbs": {
+            "set": SCENE_RENDER_PROPS,
+            "create": {"activate": Bool},
+            "list": {},
+            "delete": {"force": Bool},
+        },
         "target_kind": "scene",
-        "no_target_verbs": ("set",),
+        "no_target_verbs": ("set", "create", "list"),
         "apply": _scene_apply,
+    },
+    "collection": {
+        "label": "Collections (create, assign objects, move between collections, hide, list, delete)",
+        "verbs": {
+            "create": {"parent": Str},
+            "assign": {"object": Str, "objects": Any_},
+            "unlink": {"object": Str, "objects": Any_},
+            "move": {"object": Str, "objects": Any_},
+            "set_visible": {"viewport": Bool, "render": Bool, "children": Bool},
+            "list": {},
+            "delete": {"force": Bool},
+        },
+        "target_kind": "collection",
+        "no_target_verbs": ("create", "list"),
+        "precheck": _collection_precheck,
+        "apply": _collection_apply,
+    },
+    "file": {
+        "label": "The .blend on disk (save, save_as, new)",
+        "verbs": {
+            "save": {"path": Str},
+            "save_as": {"path": Str, "copy": Bool, "relative": Bool, "overwrite": Bool},
+            "new": {"empty": Bool, "discard_unsaved": Bool},
+        },
+        "target_kind": "file",
+        "no_target_verbs": ("save", "save_as", "new"),
+        "precheck": _file_precheck,
+        "apply": _file_apply,
     },
     "text": {
         "label": "Text blocks stored in the .blend (create, write, run, list, remove)",
@@ -849,6 +1395,9 @@ def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dic
         obj = None if optional else _object(target)
     else:
         obj = None
+    precheck = data.get("precheck")
+    if precheck is not None:
+        precheck(target, verb, checked)
     return obj, checked
 
 
