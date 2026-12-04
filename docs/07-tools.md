@@ -78,6 +78,10 @@
 | `text` | `create` / `write` / `run` / `list` / `remove` | `code`（`run` 受 allow_exec 控制） |
 | `collection` | `create` / `assign` / `unlink` / `move` / `set_visible` / `list` / `delete` | `parent` / `object` / `objects`(名字数组) / `viewport` / `render` / `children` / `force` |
 | `file` | `save` / `save_as` / `new` | `path`(绝对路径) / `copy` / `relative` / `overwrite` / `empty` / `discard_unsaved` |
+| `vse` | `create_editor` / `add_movie` / `add_image` / `add_sound` / `add_effect` / `set` / `trim` / `split` / `remove` / `list` / `set_render` | `path` / `channel` / `frame_start` / `frame_end` / `length` / `name` / `type`(effect) / `*`(strip 属性) |
+| `grease_pencil` | `create` / `add_layer` / `add_frame` / `set_stroke` / `list` / `to_mesh` | `object` / `layer` / `frame` / `points` / `radius` / `color`(vec4) / `cyclic` / `location` |
+| `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` |
+| `preferences` | `addon_enable` / `addon_disable` / `get` / `set` / `list_addons` / `theme` | `module` / `save` / `path`(点分) / `value` / `preset` |
 
 扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。
 
@@ -194,3 +198,47 @@
 > 「给 Base01 加一个 Bevel 修改器，宽度 2mm，然后告诉我它现在有哪些修改器」
 
 流程应为 `catalog → edit → query`，不写一行 Python。
+## VSE / 蜡笔 / UI / 偏好（2026-12-04）
+
+### VSE（vse 域）
+
+- 5.3 只有 scene.sequence_editor.strips（sequences 已移除）；代码 hasattr 双兼容，返回里的 api 字段说明走的是 strips 还是 sequences。
+- create_editor 走 scene.sequence_editor_create()；add_movie/add_image/add_sound 用 strips.new_movie/new_image/new_sound(name, filepath, channel, frame_start)，path 必须是存在的绝对路径（不存在 E_NOT_FOUND）。
+- add_effect 用 strips.new_effect(name, type, channel, frame_start, length)：5.3 是 length，4.x 是 frame_end，先试 length、TypeError 退 frame_end = frame_start + length - 1。effect 的输入由上方通道自动决定，所以 WIPE 之类需要先在下面通道放好 strip。
+- set 接受通配属性，但 frame_final_start/frame_final_end 是只读投影、opacity 在 strip 上实际叫 blend_alpha，两个别名都自动映射（返回 normalized 说明改了什么）。
+- trim 写 frame_start/frame_end（结束帧含端点），完后回读 frame_final_start/end；素材比请求短时返回 clamped: true 和实际范围。
+- split 是唯一 GUI-bound 的 VSE 动词：没有数据层等价 API，必须 SEQUENCE_EDITOR 区域 + bpy.ops.sequencer.split。后台/无该区域时返回 E_FORBIDDEN（消息指出缺窗口或缺区域）。
+- list 返回每条 strip 的 name/type/channel/frame_start/frame_final_start/frame_final_end/mute/path。
+- set_render 写 render.filepath（绝对路径）、resolution_x/y、render.fps、scene.frame_start/end，返回 before/after。
+
+### 蜡笔 GP v3（grease_pencil 域）
+
+真实 API 形状（本机 5.3 实测 + 4.5 LTS 文档对照）：
+
+- 集合位置分版本：4.3–4.5 是 bpy.data.grease_pencils_v3（此时 grease_pencils 是 legacy v2）；5.x 是 bpy.data.grease_pencils，grease_pencils_v3 已不存在（AttributeError）。代码先 hasattr(grease_pencils_v3) 再退回 grease_pencils，返回里的 collection 字段说明用了哪个。
+- 对象类型是 GREASEPENCIL；数据层：gp.layers.new(name) → layer.frames.new(frame_number) → frame.drawing → drawing.add_strokes([点数量]) → drawing.strokes[i].points[j].position/radius/opacity/vertex_color，stroke.cyclic。点属性是 attribute 视图（drawing.attributes 的 position/radius/opacity/vertex_color），写入时懒创建。
+- 域动词：create（建 datablock + object 并 link，可给 location）、add_layer（name/opacity）、add_frame、set_stroke（点串、半径、RGBA，帧不存在会自动建并返回 frame_created）、list（层→帧→笔画数）、to_mesh。
+- to_mesh 先走数据层 bpy.data.meshes.new_from_object(obj, ...)（不依赖选中/模式）；没有几何时再退回 bpy.ops.object.convert(target=MESH)；两条都失败才 E_FORBIDDEN 并在消息里列出每一步的问题。
+- 5.x 下 GP 材质要用 bpy.data.materials.create_gpencil_data(mat)（本域未封装材质，先记着）。
+
+### UI（ui 域，GUI-only）
+
+- 判定顺序：bpy.context.window 为空 → E_FORBIDDEN「no window: this Blender session has no GUI window」；有窗口但 screen.areas 为空 → E_FORBIDDEN「the window has no areas: background/headless sessions have no editors…」。5.3 后台 window 与 screen 都存在、area 为 None，所以以有没有 areas 为准，而不是只看 window。
+- list_areas：screen/workspace + 每个 area 的 index/type/ui_type/x/y/width/height。
+- screenshot：按 area（类型名，可加 index 选第几个）+ 绝对 path，temp_override(window/screen/area/[region]) 调 bpy.ops.screen.screenshot_area；失败 E_FORBIDDEN，没落盘 E_INTERNAL，成功返回 path/bytes/宽度/高度。
+- area_type：先按 bpy.types.Area.bl_rna 的 type 枚举校验，赋值 area.type；某些构建里只读，退回 area.ui_type，返回 applied_via；都失败 → E_UNSUPPORTED。
+- workspace：window.workspace = bpy.data.workspaces[name]（不经 ops）；未知名字 E_NOT_FOUND 并列出可用工作区。
+- jump_to_object：找 VIEW_3D，把 space.view_location 设到物体世界位置、view_distance 按包围盒给（max(dimensions)*2.5+1），并选中/激活（不在视图层里时 selected:false，不报错）。
+- shading：space.shading.type，枚举按 bl_rna 校验，非法值 E_BAD_ARGS 并列出可用值。
+
+### 偏好（preferences 域）
+
+- get/set 走点分路径：view.ui_scale、filepaths.temporary_directory、addons.bkit.exec_allowed（addons.<module>.<prop> 自动落到该插件的 preferences 上）。set 按当前值的类型校验/转换（bool/int/float/str/定长向量），返回 before/after/needs_save。
+- addon_enable/addon_disable：bpy.ops.preferences.addon_enable(module=…)；save=true 才调 bpy.ops.wm.save_userpref() 写盘（默认不写）。返回 enabled/saved/persisted/needs_save/needs_restart；禁用的若是桥接自身（bkit）直接 E_FORBIDDEN，避免把正在响应的连接掐断。
+- list_addons：只列已启用的插件（Blender 的 preferences.addons 就是这样），带 bl_info 的 name 与 version。
+- theme：preset 为空时列内置主题；给名字时把该主题的可写属性拷进当前主题槽（preferences.themes[0]，跳过 name/只读属性）。这是 best-effort：5.x 没有切换主题的公开 API，写完仍要 save_userpref 才落盘。
+
+### 测试
+
+tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catalog 3）走 tests/fake_bpy.py 的假 bpy；tests/test_geometry_plan.py 增加 18 个纯逻辑测试（通道/帧/trim/GP 点与颜色/点分路径/类型转换）。
+

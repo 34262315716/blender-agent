@@ -417,3 +417,131 @@ def require_discard_unsaved(dirty: bool, discard: Any) -> None:
             "E_CONFLICT",
             "the .blend has unsaved changes; pass discard_unsaved=true to start a new file",
         )
+
+# ------------------------------------------------------------------- vse
+
+VSE_CHANNELS = 128
+MAX_GP_POINTS = 100_000
+
+
+def vse_channel(value: Any, name: str = "channel") -> int:
+    return _int(value, name, 1, VSE_CHANNELS)
+
+
+def vse_frame(value: Any, name: str = "frame") -> int:
+    # VSE timelines may start before 0 (negative frames are legal).
+    return _int(value, name, -1_000_000, 1_000_000)
+
+
+def vse_length(value: Any, name: str = "length") -> int:
+    return _int(value, name, 1, 1_000_000)
+
+
+def vse_resolution(value: Any, name: str = "resolution") -> int:
+    return _int(value, name, 16, 65_536)
+
+
+def vse_fps(value: Any, name: str = "fps") -> int:
+    return _int(value, name, 1, 240)
+
+
+def gp_radius(value: Any, name: str = "radius") -> float:
+    return _float(value, name, 0.0, 100.0)
+
+
+def gp_opacity(value: Any, name: str = "opacity") -> float:
+    return _float(value, name, 0.0, 1.0)
+
+
+def vse_trim(props: dict) -> tuple[int | None, int | None]:
+    """Validate a trim request; at least one bound, end after start."""
+    start = vse_frame(props["frame_start"], "frame_start") if "frame_start" in props else None
+    end = vse_frame(props["frame_end"], "frame_end") if "frame_end" in props else None
+    if start is None and end is None:
+        raise CommandError("E_BAD_ARGS", "trim needs frame_start and/or frame_end")
+    if start is not None and end is not None and end <= start:
+        raise CommandError("E_BAD_ARGS",
+                           f"frame_end ({end}) must be after frame_start ({start})")
+    return start, end
+
+
+# ------------------------------------------------------- grease pencil v3
+
+
+def gp_points(value: Any, name: str = "points") -> list[list[float]]:
+    """Validate stroke points (nested triples or a flat multiple of three)."""
+    if not isinstance(value, (list, tuple)) or len(value) == 0:
+        raise CommandError("E_BAD_ARGS", f"{name} must be a non-empty list of [x, y, z] points")
+    if all(_is_number(item) for item in value):
+        if len(value) % 3:
+            raise CommandError("E_BAD_ARGS", f"flat {name} must hold a multiple of three numbers")
+        triples = [value[index:index + 3] for index in range(0, len(value), 3)]
+    else:
+        triples = list(value)
+    if len(triples) > MAX_GP_POINTS:
+        raise CommandError("E_BAD_ARGS",
+                           f"{name} has {len(triples)} entries; at most {MAX_GP_POINTS} per call")
+    points: list[list[float]] = []
+    for index, point in enumerate(triples):
+        if not isinstance(point, (list, tuple)) or len(point) != 3:
+            raise CommandError("E_BAD_ARGS", f"{name}[{index}] must be three numbers")
+        points.append([_float(item, f"{name}[{index}][{axis}]") for axis, item in enumerate(point)])
+    return points
+
+
+def gp_color(value: Any, name: str = "color") -> list[float]:
+    """Validate an RGBA vertex color (four numbers in 0..1)."""
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise CommandError("E_BAD_ARGS", f"{name} must be four numbers (r, g, b, a)")
+    return [_float(item, f"{name}[{index}]", 0.0, 1.0) for index, item in enumerate(value)]
+
+
+# -------------------------------------------------------------- preferences
+
+
+def dotted_path(value: Any, name: str = "path") -> list[str]:
+    """Split 'view.ui_scale' into segments; reject empty/odd paths."""
+    if not isinstance(value, str) or not value.strip():
+        raise CommandError("E_BAD_ARGS", f"{name} must be a dotted path like 'view.ui_scale'")
+    parts = [part.strip() for part in value.strip().split(".")]
+    if any(not part for part in parts):
+        raise CommandError("E_BAD_ARGS", f"{name} has an empty segment: {value!r}")
+    if len(parts) > 8:
+        raise CommandError("E_BAD_ARGS", f"{name} is deeper than 8 segments")
+    return parts
+
+
+def _sequence_like(value: Any) -> bool:
+    return (not isinstance(value, (str, bytes, dict))
+            and hasattr(value, "__len__") and hasattr(value, "__getitem__"))
+
+
+def coerce_like(current: Any, value: Any, name: str = "value") -> Any:
+    """Coerce value to the type of the preference it is about to overwrite."""
+    if isinstance(current, bool):
+        if not isinstance(value, bool):
+            raise CommandError("E_BAD_ARGS", f"{name} must be a boolean")
+        return value
+    if isinstance(current, int):
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise CommandError("E_BAD_ARGS", f"{name} must be an integer")
+        return value
+    if isinstance(current, float):
+        if not _is_number(value):
+            raise CommandError("E_BAD_ARGS", f"{name} must be a number")
+        return float(value)
+    if isinstance(current, str):
+        if not isinstance(value, str):
+            raise CommandError("E_BAD_ARGS", f"{name} must be a string")
+        return value
+    if _sequence_like(current):
+        if not isinstance(value, (list, tuple)) or len(value) != len(current):
+            raise CommandError("E_BAD_ARGS", f"{name} needs {len(current)} values")
+        if len(current) == 0:
+            return list(value)
+        if isinstance(current[0], int) and not isinstance(current[0], bool):
+            return [_int(item, f"{name}[{index}]") for index, item in enumerate(value)]
+        return [_float(item, f"{name}[{index}]") for index, item in enumerate(value)]
+    if current is None:
+        return value
+    raise CommandError("E_BAD_ARGS", f"{name} is not a scalar or vector preference")

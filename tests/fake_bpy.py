@@ -591,7 +591,12 @@ class FakeCollection:
 class FakeObject:
     def __init__(self, name, data=None):
         self.name = name
-        self.type = "MESH" if data is not None else "EMPTY"
+        if isinstance(data, FakeGreasePencil):
+            self.type = "GREASEPENCIL"
+        elif data is not None:
+            self.type = "MESH"
+        else:
+            self.type = "EMPTY"
         self.data = data
         self.location = [0.0, 0.0, 0.0]
         self._rotation_euler = Euler([0.0, 0.0, 0.0])
@@ -603,6 +608,11 @@ class FakeObject:
         self.constraints = FakeConstraintList()
         self.material_slots = []
         self.parent = None
+        self.dimensions = Vector([1.0, 1.0, 1.0])
+
+    @property
+    def matrix_world(self):
+        return types.SimpleNamespace(translation=Vector(self.location))
 
     @property
     def rotation_euler(self):
@@ -626,6 +636,12 @@ class FakeObject:
 
     def hide_get(self):
         return False
+
+    def select_set(self, value):
+        self._selected = bool(value)
+
+    def select_get(self):
+        return getattr(self, "_selected", False)
 
 
 class FakeObjectList:
@@ -717,6 +733,7 @@ class FakeRenderSettings:
         self.resolution_y = 1080
         self.resolution_percentage = 100
         self.filepath = "/tmp/untitled.png"
+        self.fps = 24
         self.image_settings = types.SimpleNamespace(file_format="PNG")
         self.bl_rna = types.SimpleNamespace(properties={
             "engine": types.SimpleNamespace(enum_items=[
@@ -735,7 +752,15 @@ class FakeScene:
         self.eevee = types.SimpleNamespace(taa_render_samples=64)
         self.cycles = types.SimpleNamespace(samples=128)
         self.collection = FakeCollection(name + " Collection")
+        self.sequence_editor = None
+        self.frame_start = 1
+        self.frame_end = 250
+        self.frame_current = 1
         _DATA.collections._items.append(self.collection)
+
+    def sequence_editor_create(self):
+        self.sequence_editor = FakeSequenceEditor()
+        return self.sequence_editor
 
     @property
     def objects(self):
@@ -756,14 +781,367 @@ class FakeSceneList(FakeNamedList):
         self._items.remove(scene)
 
 
+# ------------------------------------------------------------------ fake VSE
+
+
+class FakeStrip:
+    """Movie/sound/image/effect strip with the writable/read-only split of 5.x."""
+
+    def __init__(self, name, type_, channel, frame_start, length=10, filepath=""):
+        self.name = name
+        self.type = type_
+        self.channel = channel
+        self._frame_start = int(frame_start)
+        self._length = max(1, int(length))
+        self.max_length = 100
+        self.mute = False
+        self.blend_type = "ALPHA_OVER"
+        self.blend_alpha = 1.0
+        self.filepath = filepath
+        self.select = False
+
+    @property
+    def frame_start(self):
+        return self._frame_start
+
+    @frame_start.setter
+    def frame_start(self, value):
+        self._frame_start = int(value)
+
+    @property
+    def frame_final_start(self):
+        return self._frame_start
+
+    @property
+    def frame_final_end(self):
+        return self._frame_start + self._length
+
+    @property
+    def frame_end(self):
+        return self._frame_start + self._length - 1
+
+    @frame_end.setter
+    def frame_end(self, value):
+        length = int(value) - self._frame_start + 1
+        self._length = max(1, min(length, self.max_length))
+
+
+class FakeStrips:
+    def __init__(self):
+        self._items = []
+
+    def _add(self, strip):
+        self._items.append(strip)
+        return strip
+
+    def new_movie(self, name, filepath, channel, frame_start):
+        return self._add(FakeStrip(name, "MOVIE", channel, frame_start, 24, filepath))
+
+    def new_image(self, name, filepath, channel, frame_start):
+        return self._add(FakeStrip(name, "IMAGE", channel, frame_start, 12, filepath))
+
+    def new_sound(self, name, filepath, channel, frame_start):
+        return self._add(FakeStrip(name, "SOUND", channel, frame_start, 24, filepath))
+
+    def new_effect(self, name, type, channel, frame_start, length=10):
+        return self._add(FakeStrip(name, type, channel, frame_start, length))
+
+    def remove(self, strip):
+        self._items.remove(strip)
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+
+class FakeSequenceEditor:
+    def __init__(self):
+        self.strips = FakeStrips()
+
+
+class FakeSequenceEditorLegacy(FakeSequenceEditor):
+    """Blender 4.x shape: no .strips, only .sequences."""
+
+    def __init__(self):
+        super().__init__()
+        self.sequences = self.strips
+        del self.strips
+
+
+# --------------------------------------------------------- fake grease pencil
+
+
+class FakeGPPoint:
+    def __init__(self):
+        self.position = [0.0, 0.0, 0.0]
+        self.radius = 0.01
+        self.opacity = 1.0
+        self.vertex_color = [0.0, 0.0, 0.0, 0.0]
+
+
+class FakeGPStroke:
+    def __init__(self, count):
+        self.points = [FakeGPPoint() for _ in range(count)]
+        self.cyclic = False
+
+
+class FakeGPDrawing:
+    def __init__(self):
+        self.strokes = []
+        self.bl_rna = types.SimpleNamespace(
+            properties={"strokes": None, "add_strokes": None, "attributes": None})
+
+    def add_strokes(self, counts):
+        for count in counts:
+            self.strokes.append(FakeGPStroke(count))
+
+    def tag_update(self):
+        return None
+
+
+class FakeGPFrame:
+    def __init__(self, frame_number):
+        self.frame_number = frame_number
+        self.drawing = FakeGPDrawing()
+
+
+class FakeGPFrames:
+    def __init__(self):
+        self._items = []
+
+    def new(self, frame_number):
+        if any(frame.frame_number == frame_number for frame in self._items):
+            raise RuntimeError("frame already exists")
+        frame = FakeGPFrame(frame_number)
+        self._items.append(frame)
+        return frame
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+
+class FakeGPLayer:
+    def __init__(self, name):
+        self.name = name
+        self.opacity = 1.0
+        self.frames = FakeGPFrames()
+        self.bl_rna = types.SimpleNamespace(
+            properties={"name": None, "frames": None, "opacity": None})
+
+
+class FakeGPLayers:
+    def __init__(self):
+        self._items = []
+
+    def new(self, name):
+        if self.get(name) is not None:
+            raise RuntimeError("layer already exists")
+        layer = FakeGPLayer(name)
+        self._items.append(layer)
+        return layer
+
+    def get(self, name, default=None):
+        for layer in self._items:
+            if layer.name == name:
+                return layer
+        return default
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+
+class FakeGreasePencil:
+    def __init__(self, name):
+        self.name = name
+        self.layers = FakeGPLayers()
+
+
+class FakeMeshList(FakeNamedList):
+    """meshes.new_from_object is how grease_pencil.to_mesh asks for geometry."""
+
+    def new_from_object(self, obj, preserve_all_data_layers=False, depsgraph=None):
+        count = 0
+        if getattr(obj, "type", "") == "GREASEPENCIL" and obj.data is not None:
+            for layer in obj.data.layers:
+                for frame in layer.frames:
+                    for stroke in frame.drawing.strokes:
+                        count += len(stroke.points)
+        mesh = FakeMesh(obj.name + "_mesh")
+        mesh.from_pydata([[index * 0.01, 0.0, 0.0] for index in range(count)], [], [])
+        return mesh
+
+
+# ------------------------------------------------------------ fake UI surface
+
+
+class FakeShading:
+    def __init__(self):
+        self.type = "SOLID"
+        self.bl_rna = types.SimpleNamespace(properties={
+            "type": types.SimpleNamespace(enum_items=[
+                types.SimpleNamespace(identifier=name)
+                for name in ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED")
+            ]),
+        })
+
+
+class FakeSpaceView3D:
+    def __init__(self):
+        self.type = "VIEW_3D"
+        self.shading = FakeShading()
+        self.view_location = [0.0, 0.0, 0.0]
+        self.view_distance = 10.0
+
+
+class FakeSpaceOther:
+    def __init__(self, type_):
+        self.type = type_
+
+
+class FakeSpaces(list):
+    @property
+    def active(self):
+        return self[0] if self else None
+
+
+class FakeArea:
+    def __init__(self, type_):
+        self.type = type_
+        self.ui_type = type_
+        self.x = 0
+        self.y = 0
+        self.width = 400
+        self.height = 300
+        self.regions = [types.SimpleNamespace(type="WINDOW")]
+        self.spaces = FakeSpaces([FakeSpaceView3D() if type_ == "VIEW_3D"
+                                  else FakeSpaceOther(type_)])
+
+
+AREA_TYPES = ("VIEW_3D", "OUTLINER", "SEQUENCE_EDITOR", "NODE_EDITOR", "CONSOLE",
+              "TEXT_EDITOR", "PROPERTIES", "INFO", "DOPESHEET_EDITOR", "IMAGE_EDITOR")
+
+
+class FakeAreaType:
+    """Stand-in for bpy.types.Area, only its type enum is used."""
+
+    bl_rna = types.SimpleNamespace(properties={
+        "type": types.SimpleNamespace(enum_items=[
+            types.SimpleNamespace(identifier=name) for name in AREA_TYPES
+        ]),
+    })
+
+
+class FakeScreen:
+    def __init__(self, name="Layout"):
+        self.name = name
+        self.areas = [FakeArea("VIEW_3D"), FakeArea("OUTLINER"), FakeArea("SEQUENCE_EDITOR")]
+
+
+class FakeWorkspace:
+    def __init__(self, name):
+        self.name = name
+
+
+class FakeWindow:
+    def __init__(self):
+        self.screen = FakeScreen()
+        self.workspace = FakeWorkspace("Layout")
+
+
+# ------------------------------------------------------------ fake preferences
+
+
+class FakeAddonPreferences:
+    def __init__(self):
+        self.exec_allowed = False
+        self.allow_exec = False
+
+
+class FakeAddon:
+    def __init__(self, module, name=None, version=(1, 0, 0)):
+        self.module = module
+        self.bl_info = {"name": name or module, "version": version}
+        self.preferences = FakeAddonPreferences()
+
+
+class FakeAddons(dict):
+    pass
+
+
+class FakeViewPreferences:
+    def __init__(self):
+        self.ui_scale = 1.0
+        self.use_tooltips = True
+        self.ui_line_width = 1
+
+
+class FakeThemeProperty:
+    def __init__(self, identifier, readonly=False):
+        self.identifier = identifier
+        self.is_readonly = readonly
+
+
+class FakeTheme:
+    def __init__(self, name):
+        self.name = name
+        self.background = [0.1, 0.1, 0.1, 1.0]
+        self.selection = [0.2, 0.2, 0.4, 1.0]
+
+    @property
+    def bl_rna(self):
+        return types.SimpleNamespace(properties=[
+            FakeThemeProperty("name", True),
+            FakeThemeProperty("background"),
+            FakeThemeProperty("selection"),
+        ])
+
+
+class FakePreferences:
+    def __init__(self):
+        self.view = FakeViewPreferences()
+        self.addons = FakeAddons()
+        self.themes = [FakeTheme("Default"), FakeTheme("Dark")]
+
+
+class FakeViewLayerObjects:
+    def __init__(self, scene):
+        self.scene = scene
+        self.active = None
+
+    def __iter__(self):
+        return iter(self.scene.objects)
+
+    def __len__(self):
+        return len(self.scene.objects)
+
+
 class FakeData:
     def __init__(self):
         self.objects = FakeObjectList()
-        self.meshes = FakeNamedList(FakeMesh)
+        self.meshes = FakeMeshList(FakeMesh)
         self.materials = FakeNamedList(FakeMaterial)
         self.collections = FakeNamedList(FakeCollection)
         self.worlds = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
         self.texts = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
+        self.grease_pencils = FakeNamedList(FakeGreasePencil)
+        self.workspaces = FakeNamedList(FakeWorkspace)
         self.scenes = FakeSceneList()
         self.is_dirty = False
         self.filepath = ""
@@ -772,12 +1150,42 @@ class FakeData:
 _DATA = FakeData()
 
 
+_MISSING = object()
+
+
 class FakeContext:
     def __init__(self):
         self.scene = None
         self.window = None
-        self.view_layer = types.SimpleNamespace(update=lambda: None)
-        self.preferences = types.SimpleNamespace(addons={})
+        self.window_manager = types.SimpleNamespace(windows=[])
+        self.view_layer = types.SimpleNamespace(update=lambda: None, objects=None)
+        self.preferences = FakePreferences()
+
+    def temp_override(self, **kwargs):
+        import contextlib
+
+        @contextlib.contextmanager
+        def _override():
+            saved = {}
+            for key, value in kwargs.items():
+                saved[key] = getattr(self, key, _MISSING)
+                setattr(self, key, value)
+            try:
+                yield
+            finally:
+                for key, value in saved.items():
+                    if value is _MISSING:
+                        try:
+                            delattr(self, key)
+                        except AttributeError:
+                            pass
+                    else:
+                        setattr(self, key, value)
+
+        return _override()
+
+    def evaluated_depsgraph_get(self):
+        return types.SimpleNamespace()
 
 
 # -------------------------------------------------------------------- bpy.ops
@@ -825,8 +1233,11 @@ def _export_handler(filepath=None, **kwargs):
 
 
 class FakeOps:
-    def __init__(self):
+    def __init__(self, context=None):
+        self.context = context
+        self.save_userpref_calls = 0
         self.wm = types.SimpleNamespace(
+            save_userpref=FakeOperator("save_userpref", (), self._save_userpref),
             save_mainfile=FakeOperator("save_mainfile", ("filepath",), self._save_mainfile),
             save_as_mainfile=FakeOperator("save_as_mainfile",
                                           ("filepath", "copy", "relative_remap"),
@@ -852,6 +1263,45 @@ class FakeOps:
             gltf=FakeOperator("gltf", ("filepath",), _export_handler),
         )
         self.render = types.SimpleNamespace(render=self._render)
+        self.screen = types.SimpleNamespace(
+            screenshot_area=FakeOperator("screenshot_area", ("filepath",),
+                                         self._screenshot_area))
+        self.preferences = types.SimpleNamespace(
+            addon_enable=FakeOperator("addon_enable", ("module",), self._addon_enable),
+            addon_disable=FakeOperator("addon_disable", ("module",), self._addon_disable))
+        self.sequencer = types.SimpleNamespace(
+            split=FakeOperator("split", ("frame", "type"), lambda **kwargs: {"FINISHED"}))
+        self.object = types.SimpleNamespace(
+            convert=FakeOperator("convert", ("target",), self._convert))
+
+    def _save_userpref(self):
+        self.save_userpref_calls += 1
+        return {"FINISHED"}
+
+    def _screenshot_area(self, filepath):
+        with open(filepath, "wb") as stream:
+            stream.write(b"\x89PNG\r\n\x1a\nfake-area")
+        return {"FINISHED"}
+
+    def _addon_enable(self, module):
+        addons = self.context.preferences.addons
+        addons.setdefault(module, FakeAddon(module))
+        return {"FINISHED"}
+
+    def _addon_disable(self, module):
+        addons = self.context.preferences.addons
+        if module not in addons:
+            raise RuntimeError("add-on is not enabled")
+        del addons[module]
+        return {"FINISHED"}
+
+    def _convert(self, target="MESH"):
+        active = getattr(self.context.view_layer.objects, "active", None)
+        if active is None:
+            raise RuntimeError("poll failed: no active object")
+        active.type = "MESH"
+        active.data = FakeMesh(active.name + "_converted")
+        return {"FINISHED"}
 
     def _save_mainfile(self, filepath):
         _write_blend(filepath)
@@ -896,8 +1346,9 @@ def install():
     bpy = types.ModuleType("bpy")
     bpy.data = _DATA
     bpy.context = FakeContext()
-    bpy.ops = FakeOps()
-    bpy.app = types.SimpleNamespace(version_string="9.9.9-fake", timers=FakeTimers())
+    bpy.ops = FakeOps(bpy.context)
+    bpy.app = types.SimpleNamespace(version_string="9.9.9-fake", version=(9, 9, 9),
+                                    timers=FakeTimers())
 
     def _property(**kwargs):
         return None
@@ -911,11 +1362,13 @@ def install():
         AddonPreferences=type("AddonPreferences", (), {}),
         Menu=type("Menu", (), {}),
         Panel=type("Panel", (), {}),
+        Area=FakeAreaType,
     )
 
     scene = _DATA.scenes.new("Scene")
     del scene
     bpy.context.scene = _DATA.scenes[0]
+    bpy.context.view_layer.objects = FakeViewLayerObjects(bpy.context.scene)
 
     bmesh = types.ModuleType("bmesh")
     bmesh.new = FakeBMesh
@@ -946,8 +1399,36 @@ def link_new_object(name, type_="MESH", rotation=None):
     return obj
 
 
+def _bpy_module():
+    return sys.modules.get(MARKER)
+
+
+def enable_window(screen=None):
+    """Test helper: pretend bkit runs in a GUI session with editors."""
+    bpy = _bpy_module()
+    window = FakeWindow()
+    if screen is not None:
+        window.screen = screen
+    bpy.context.window = window
+    bpy.context.window_manager.windows = [window]
+    return window
+
+
+def disable_window():
+    """Test helper: back to a headless/background context (no window)."""
+    bpy = _bpy_module()
+    bpy.context.window = None
+    bpy.context.window_manager.windows = []
+
+
 def reset_scene():
     """Test helper: empty the file between tests."""
+    bpy = _bpy_module()
+    if bpy is not None:
+        disable_window()
+        bpy.context.preferences = FakePreferences()
+    if hasattr(_DATA, "grease_pencils_v3"):
+        del _DATA.grease_pencils_v3
     masters = {scene.collection for scene in _DATA.scenes}
     for obj in list(_DATA.objects):
         _DATA.objects.remove(obj, do_unlink=True)
@@ -959,9 +1440,15 @@ def reset_scene():
         _DATA.materials.remove(material)
     for mesh in list(_DATA.meshes):
         _DATA.meshes.remove(mesh)
+    for gpencil in list(_DATA.grease_pencils):
+        _DATA.grease_pencils.remove(gpencil)
+    for workspace in list(_DATA.workspaces):
+        _DATA.workspaces.remove(workspace)
     for scene in list(_DATA.scenes)[1:]:
         _DATA.scenes.remove(scene)
     _DATA.scenes[0].camera = None
+    _DATA.scenes[0].sequence_editor = None
+    _DATA.scenes[0].frame_current = 1
     _DATA.filepath = ""
     _DATA.is_dirty = False
     _DATA.scenes[0].render = FakeRenderSettings()

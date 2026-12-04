@@ -282,5 +282,108 @@ class FileRulesTest(unittest.TestCase):
         plan.require_discard_unsaved(False, None)
 
 
+class VseRulesTest(unittest.TestCase):
+    def test_channel_range(self):
+        self.assertEqual(plan.vse_channel(1), 1)
+        self.assertEqual(plan.vse_channel(128), 128)
+        for bad in (0, 129, True, "1", 1.5):
+            with self.assertRaises(CommandError):
+                plan.vse_channel(bad)
+
+    def test_frames_may_be_negative(self):
+        self.assertEqual(plan.vse_frame(-5), -5)
+        with self.assertRaises(CommandError):
+            plan.vse_frame("ten")
+
+    def test_length_is_positive(self):
+        self.assertEqual(plan.vse_length(1), 1)
+        with self.assertRaises(CommandError):
+            plan.vse_length(0)
+
+    def test_trim_needs_a_bound(self):
+        with self.assertRaises(CommandError):
+            plan.vse_trim({})
+        self.assertEqual(plan.vse_trim({"frame_start": 2}), (2, None))
+        self.assertEqual(plan.vse_trim({"frame_end": 9}), (None, 9))
+
+    def test_trim_rejects_empty_range(self):
+        with self.assertRaises(CommandError) as caught:
+            plan.vse_trim({"frame_start": 10, "frame_end": 10})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
+
+class GreasePencilRulesTest(unittest.TestCase):
+    def test_nested_points(self):
+        self.assertEqual(plan.gp_points([[0, 0, 0], [1, 2, 3]]),
+                         [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]])
+
+    def test_flat_points(self):
+        self.assertEqual(plan.gp_points([0, 0, 0, 1, 1, 1]),
+                         [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
+
+    def test_flat_points_need_multiples_of_three(self):
+        with self.assertRaises(CommandError):
+            plan.gp_points([0, 0, 0, 1])
+
+    def test_point_shape(self):
+        with self.assertRaises(CommandError):
+            plan.gp_points([[0, 0, 0], [1, 1]])
+
+    def test_point_count_cap(self):
+        too_many = [[0.0, 0.0, 0.0]] * (plan.MAX_GP_POINTS + 1)
+        with self.assertRaises(CommandError) as caught:
+            plan.gp_points(too_many)
+        self.assertIn("at most", str(caught.exception))
+
+    def test_non_finite_points(self):
+        with self.assertRaises(CommandError):
+            plan.gp_points([[0, 0, float("nan")]])
+
+    def test_radius_and_opacity_ranges(self):
+        self.assertEqual(plan.gp_radius(0.02), 0.02)
+        with self.assertRaises(CommandError):
+            plan.gp_radius(-1)
+        self.assertEqual(plan.gp_opacity(0.5), 0.5)
+        with self.assertRaises(CommandError):
+            plan.gp_opacity(1.5)
+
+    def test_color(self):
+        self.assertEqual(plan.gp_color([1, 0.5, 0, 1]), [1.0, 0.5, 0.0, 1.0])
+        with self.assertRaises(CommandError):
+            plan.gp_color([1, 0, 0])
+        with self.assertRaises(CommandError):
+            plan.gp_color([2, 0, 0, 1])
+
+
+class PreferencesRulesTest(unittest.TestCase):
+    def test_dotted_path(self):
+        self.assertEqual(plan.dotted_path("view.ui_scale"), ["view", "ui_scale"])
+        self.assertEqual(plan.dotted_path(" addons.bkit.exec_allowed "),
+                         ["addons", "bkit", "exec_allowed"])
+
+    def test_bad_paths(self):
+        for bad in ("", "view..ui_scale", ".view", "a.b.c.d.e.f.g.h.i"):
+            with self.assertRaises(CommandError):
+                plan.dotted_path(bad)
+
+    def test_coerce_scalars(self):
+        self.assertIs(plan.coerce_like(True, False), False)
+        self.assertEqual(plan.coerce_like(1, 4), 4)
+        self.assertEqual(plan.coerce_like(1.0, 2), 2.0)
+        self.assertEqual(plan.coerce_like("a", "b"), "b")
+
+    def test_coerce_rejects_wrong_types(self):
+        for current, value in ((True, "yes"), (1, 1.5), (1.0, "1.0"), ("a", 1)):
+            with self.assertRaises(CommandError):
+                plan.coerce_like(current, value)
+
+    def test_coerce_sequences(self):
+        self.assertEqual(plan.coerce_like([0.0, 0.0, 0.0], [1, 2, 3]),
+                         [1.0, 2.0, 3.0])
+        self.assertEqual(plan.coerce_like([0, 0, 0], [1, 2, 3]), [1, 2, 3])
+        with self.assertRaises(CommandError):
+            plan.coerce_like([0.0, 0.0, 0.0], [1, 2])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

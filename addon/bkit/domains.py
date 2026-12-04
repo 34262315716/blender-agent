@@ -1120,6 +1120,776 @@ def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"scene": scene.name, "before": before, "after": after}
     raise CommandError("E_BAD_ARGS", f"unsupported scene verb {verb!r}")
 
+# ------------------------------------------------------------------------ vse
+
+VSE_ADD_VERBS = {"add_movie": "new_movie", "add_image": "new_image", "add_sound": "new_sound"}
+
+# Blender's strip uses blend_alpha; frame_final_* are read-only projections.
+VSE_STRIP_ALIASES = {
+    "opacity": "blend_alpha",
+    "frame_final_start": "frame_start",
+    "frame_final_end": "frame_end",
+}
+
+
+def _vse_editor(create: bool = False) -> Any:
+    scene = bpy.context.scene
+    editor = getattr(scene, "sequence_editor", None)
+    if editor is None and create:
+        editor = scene.sequence_editor_create()
+    if editor is None:
+        raise CommandError("E_NOT_FOUND",
+                           "scene has no sequence editor; run vse.create_editor first")
+    return editor
+
+
+def _vse_strips(editor: Any) -> Any:
+    """5.x renamed SequenceEditor.sequences to strips; 4.x only has sequences."""
+    strips = getattr(editor, "strips", None)
+    if strips is None:
+        strips = getattr(editor, "sequences", None)
+    if strips is None:
+        raise CommandError("E_UNSUPPORTED",
+                           "SequenceEditor exposes neither strips (5.x) nor sequences (4.x)")
+    return strips
+
+
+def _vse_find(editor: Any, name: str) -> Any:
+    for strip in _vse_strips(editor):
+        if strip.name == name:
+            return strip
+    raise CommandError("E_NOT_FOUND", f"no VSE strip named {name!r}")
+
+
+def _vse_summary(strip: Any) -> dict:
+    return {
+        "name": strip.name,
+        "type": strip.type,
+        "channel": strip.channel,
+        "frame_start": strip.frame_start,
+        "frame_final_start": strip.frame_final_start,
+        "frame_final_end": strip.frame_final_end,
+        "mute": bool(getattr(strip, "mute", False)),
+        "path": getattr(strip, "filepath", "") or None,
+    }
+
+
+def _vse_path(props: dict) -> str:
+    path = props.get("path")
+    if not isinstance(path, str) or not path.strip():
+        raise CommandError("E_BAD_ARGS", "path is required for this strip")
+    resolved = plan.absolute_path(path, "path")
+    if not os.path.exists(resolved):
+        raise CommandError("E_NOT_FOUND", f"media file does not exist: {resolved}")
+    return resolved
+
+
+def _vse_new_strip(editor: Any, verb: str, props: dict) -> Any:
+    strips = _vse_strips(editor)
+    path = _vse_path(props)
+    name = str(props.get("name") or os.path.splitext(os.path.basename(path))[0])
+    channel = plan.vse_channel(props.get("channel", 1))
+    frame_start = plan.vse_frame(props.get("frame_start", 1))
+    creator = VSE_ADD_VERBS[verb]
+    new = getattr(strips, creator, None)
+    if new is None:
+        raise CommandError("E_UNSUPPORTED", f"this Blender has no strips.{creator}")
+    try:
+        return new(name=name, filepath=path, channel=channel, frame_start=frame_start)
+    except TypeError:
+        return new(name, path, channel, frame_start)
+
+
+def _vse_new_effect(editor: Any, props: dict) -> Any:
+    kind = str(props.get("type", "")).strip().upper()
+    if not kind:
+        raise CommandError("E_BAD_ARGS", "add_effect needs a type (COLOR, TEXT, CROSS, ADD, ...)")
+    strips = _vse_strips(editor)
+    new = getattr(strips, "new_effect", None)
+    if new is None:
+        raise CommandError("E_UNSUPPORTED", "this Blender has no strips.new_effect")
+    name = str(props.get("name") or kind.title())
+    channel = plan.vse_channel(props.get("channel", 1))
+    frame_start = plan.vse_frame(props.get("frame_start", 1))
+    length = plan.vse_length(props.get("length", 10))
+    # 5.x takes length, 4.x took frame_end.
+    try:
+        return new(name=name, type=kind, channel=channel, frame_start=frame_start, length=length)
+    except TypeError:
+        return new(name=name, type=kind, channel=channel, frame_start=frame_start,
+                   frame_end=frame_start + length - 1)
+
+
+def _vse_set_prop(strip: Any, key: str, value: Any) -> None:
+    if not hasattr(strip, key):
+        raise CommandError("E_BAD_ARGS", f"{strip.type} strip has no property {key!r}")
+    try:
+        setattr(strip, key, value)
+    except (AttributeError, TypeError, RuntimeError, ValueError) as exc:
+        raise CommandError("E_BAD_ARGS", f"cannot set strip.{key}: {exc}") from exc
+
+
+def _vse_split(strip: Any, frame: int) -> dict:
+    # The split operator only exists for the sequencer editor; there is no
+    # data-level equivalent, so this is the one GUI-bound VSE verb.
+    window = _ui_window()
+    area = _ui_area(window, "SEQUENCE_EDITOR")
+    scene = bpy.context.scene
+    previous_frame = scene.frame_current
+    try:
+        strip.select = True
+        scene.frame_current = frame
+        override = {"window": window, "screen": window.screen, "area": area,
+                    "scene": scene}
+        regions = list(getattr(area, "regions", []) or [])
+        if regions:
+            override["region"] = regions[0]
+        with bpy.context.temp_override(**override):
+            bpy.ops.sequencer.split(frame=frame, type="SOFT")
+    except Exception as exc:  # noqa: BLE001 - poll/context failures are reported
+        raise CommandError("E_FORBIDDEN", f"sequencer.split failed: {exc}") from exc
+    finally:
+        scene.frame_current = previous_frame
+    return {"name": strip.name, "frame": frame,
+            "strips": [_vse_summary(item) for item in _vse_strips(_vse_editor())]}
+
+
+def _vse_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create_editor":
+        scene = bpy.context.scene
+        editor = getattr(scene, "sequence_editor", None)
+        created = editor is None
+        editor = _vse_editor(create=True)
+        strips = _vse_strips(editor)
+        return {"created": created, "api": "strips" if hasattr(editor, "strips") else "sequences",
+                "strips": len(strips), "scene": scene.name}
+    if verb == "list":
+        editor = _vse_editor()
+        strips = _vse_strips(editor)
+        return {"strips": [_vse_summary(strip) for strip in strips],
+                "api": "strips" if hasattr(editor, "strips") else "sequences"}
+    if verb == "set_render":
+        return _vse_set_render(props)
+    editor = _vse_editor()
+    if verb in VSE_ADD_VERBS:
+        strip = _vse_new_strip(editor, verb, props)
+        return {"created": strip.name, "strip": _vse_summary(strip)}
+    if verb == "add_effect":
+        strip = _vse_new_effect(editor, props)
+        return {"created": strip.name, "strip": _vse_summary(strip),
+                "note": "effect inputs come from the strips on the channels above it"}
+    name = str(props.get("name") or target or "")
+    if not name:
+        raise CommandError("E_BAD_ARGS", "name (or target) must name a strip")
+    strip = _vse_find(editor, name)
+    if verb == "set":
+        normalized: dict = {}
+        notes: list[str] = []
+        for key, value in props.items():
+            if key == "name":
+                continue
+            mapped = VSE_STRIP_ALIASES.get(key, key)
+            if mapped != key:
+                notes.append(f"{key} -> {mapped}")
+            normalized[mapped] = value
+        applied = _set_props(strip, normalized, set())
+        return {"name": strip.name, "set": applied, "normalized": notes,
+                "after": _vse_summary(strip)}
+    if verb == "trim":
+        start, end = plan.vse_trim(props)
+        before = _vse_summary(strip)
+        if start is not None:
+            _vse_set_prop(strip, "frame_start", start)
+        if end is not None:
+            _vse_set_prop(strip, "frame_end", end)
+        after = _vse_summary(strip)
+        # frame_end is inclusive: a strip ending on frame N reports N + 1.
+        clamped = ((start is not None and after["frame_final_start"] != start)
+                   or (end is not None and after["frame_final_end"] != end + 1))
+        return {"name": strip.name, "before": before, "after": after, "clamped": clamped}
+    if verb == "split":
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "split needs frame")
+        return _vse_split(strip, plan.vse_frame(props["frame"]))
+    if verb == "remove":
+        _vse_strips(editor).remove(strip)
+        return {"removed": name}
+    raise CommandError("E_BAD_ARGS", f"unsupported vse verb {verb!r}")
+
+
+def _vse_set_render(props: dict) -> dict:
+    scene = bpy.context.scene
+    render = scene.render
+    before = {"filepath": render.filepath, "resolution_x": render.resolution_x,
+              "resolution_y": render.resolution_y, "fps": render.fps,
+              "frame_start": scene.frame_start, "frame_end": scene.frame_end}
+    applied: list[str] = []
+    try:
+        if "filepath" in props:
+            render.filepath = plan.absolute_path(props["filepath"], "filepath")
+            applied.append("filepath")
+        if "resolution_x" in props:
+            render.resolution_x = plan.vse_resolution(props["resolution_x"], "resolution_x")
+            applied.append("resolution_x")
+        if "resolution_y" in props:
+            render.resolution_y = plan.vse_resolution(props["resolution_y"], "resolution_y")
+            applied.append("resolution_y")
+        if "fps" in props:
+            render.fps = plan.vse_fps(props["fps"])
+            applied.append("fps")
+        if "frame_start" in props:
+            scene.frame_start = plan.vse_frame(props["frame_start"], "frame_start")
+            applied.append("frame_start")
+        if "frame_end" in props:
+            scene.frame_end = plan.vse_frame(props["frame_end"], "frame_end")
+            applied.append("frame_end")
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise CommandError("E_BAD_ARGS", f"cannot set render setting: {exc}") from exc
+    after = {"filepath": render.filepath, "resolution_x": render.resolution_x,
+             "resolution_y": render.resolution_y, "fps": render.fps,
+             "frame_start": scene.frame_start, "frame_end": scene.frame_end}
+    return {"scene": scene.name, "set": applied, "before": before, "after": after}
+
+
+# ------------------------------------------------------------- grease pencil
+
+
+def _gp_collection() -> tuple[Any, str]:
+    """GP v3 lives at grease_pencils_v3 on 4.3-4.5 and at grease_pencils on 5.x."""
+    if hasattr(bpy.data, "grease_pencils_v3"):
+        return bpy.data.grease_pencils_v3, "grease_pencils_v3"
+    collection = getattr(bpy.data, "grease_pencils", None)
+    if collection is None:
+        raise CommandError("E_UNSUPPORTED",
+                           "this Blender has no Grease Pencil v3 data collection")
+    return collection, "grease_pencils"
+
+
+def _gp_object(target: str, props: dict) -> Any:
+    name = str(props.get("object") or target or "").strip()
+    if not name:
+        raise CommandError("E_BAD_ARGS", "pass the grease pencil object as target or props.object")
+    obj = bpy.data.objects.get(name)
+    if obj is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+    if obj.type != "GREASEPENCIL":
+        raise CommandError("E_BAD_ARGS", f"{name!r} is {obj.type}, not a GREASEPENCIL")
+    if obj.data is None:
+        raise CommandError("E_BAD_ARGS", f"{name!r} has no grease pencil data")
+    return obj
+
+
+def _gp_layer(gp_obj: Any, name: Any) -> Any:
+    layers = getattr(gp_obj.data, "layers", None)
+    if layers is None:
+        raise CommandError("E_UNSUPPORTED", "grease pencil data has no layers")
+    layer_name = str(name or "").strip()
+    if not layer_name:
+        raise CommandError("E_BAD_ARGS", "layer is required")
+    layer = layers.get(layer_name) if hasattr(layers, "get") else None
+    if layer is None:
+        available = [layer.name for layer in layers]
+        raise CommandError("E_NOT_FOUND", f"no layer named {layer_name!r}; available: {available}")
+    return layer
+
+
+def _gp_drawing(layer: Any, number: int) -> tuple[Any, bool]:
+    frames = getattr(layer, "frames", None)
+    if frames is None:
+        raise CommandError("E_UNSUPPORTED", "grease pencil layer has no frames")
+    for frame in frames:
+        if getattr(frame, "frame_number", None) == number:
+            drawing = getattr(frame, "drawing", None)
+            if drawing is None:
+                raise CommandError("E_UNSUPPORTED", "frame has no drawing")
+            return drawing, False
+    frame = frames.new(number)
+    drawing = getattr(frame, "drawing", None)
+    if drawing is None:
+        raise CommandError("E_UNSUPPORTED", "new frame has no drawing")
+    return drawing, True
+
+
+def _gp_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "create":
+        if not target:
+            raise CommandError("E_BAD_ARGS", "grease_pencil create needs a name")
+        if bpy.data.objects.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"an object named {target!r} already exists")
+        collection, attr = _gp_collection()
+        if collection.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"grease pencil data {target!r} already exists")
+        gpencil = collection.new(target)
+        created = bpy.data.objects.new(target, gpencil)
+        if "location" in props:
+            created.location = props["location"]
+        linked = _link_object(created)
+        return {"created": created.name, "data": gpencil.name, "collection": attr,
+                "type": created.type, "linked": linked}
+    gp_obj = _gp_object(target, props)
+    if verb == "add_layer":
+        layer_name = str(props.get("name") or "Layer")
+        layers = getattr(gp_obj.data, "layers", None)
+        if layers is None:
+            raise CommandError("E_UNSUPPORTED", "grease pencil data has no layers")
+        if layers.get(layer_name) is not None:
+            raise CommandError("E_CONFLICT", f"layer {layer_name!r} already exists")
+        layer = layers.new(layer_name)
+        if "opacity" in props:
+            try:
+                layer.opacity = plan.gp_opacity(props["opacity"])
+            except AttributeError:
+                pass
+        return {"object": gp_obj.name, "layer": layer.name,
+                "opacity": getattr(layer, "opacity", None),
+                "layers": len(layers)}
+    if verb == "add_frame":
+        layer = _gp_layer(gp_obj, props.get("layer"))
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "add_frame needs frame")
+        number = plan.vse_frame(props["frame"], "frame")
+        frames = getattr(layer, "frames", None)
+        if frames is None:
+            raise CommandError("E_UNSUPPORTED", "grease pencil layer has no frames")
+        frame = frames.new(number)
+        return {"object": gp_obj.name, "layer": layer.name,
+                "frame": getattr(frame, "frame_number", number),
+                "has_drawing": getattr(frame, "drawing", None) is not None,
+                "frames": len(frames)}
+    if verb == "set_stroke":
+        layer = _gp_layer(gp_obj, props.get("layer"))
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "set_stroke needs frame")
+        number = plan.vse_frame(props["frame"], "frame")
+        points = plan.gp_points(props.get("points"))
+        radius = plan.gp_radius(props["radius"]) if "radius" in props else 0.01
+        color = plan.gp_color(props["color"]) if "color" in props else None
+        drawing, created = _gp_drawing(layer, number)
+        add_strokes = getattr(drawing, "add_strokes", None)
+        if add_strokes is None:
+            shape = sorted(drawing.bl_rna.properties.keys()) if hasattr(drawing, "bl_rna") else []
+            raise CommandError("E_UNSUPPORTED",
+                               f"drawing has no add_strokes; RNA: {shape}")
+        add_strokes([len(points)])
+        strokes = drawing.strokes
+        stroke = strokes[len(strokes) - 1]
+        for index, position in enumerate(points):
+            point = stroke.points[index]
+            point.position = position
+            point.radius = radius
+            if color is not None:
+                point.vertex_color = color
+        if "cyclic" in props:
+            try:
+                stroke.cyclic = bool(props["cyclic"])
+            except AttributeError:
+                pass
+        if hasattr(drawing, "tag_update"):
+            drawing.tag_update()
+        return {"object": gp_obj.name, "layer": layer.name, "frame": number,
+                "stroke": len(strokes) - 1, "points": len(points), "radius": radius,
+                "color": color, "frame_created": created,
+                "api": {"collection": _gp_collection()[1], "add_strokes": True}}
+    if verb == "list":
+        layers = []
+        for layer in getattr(gp_obj.data, "layers", []):
+            frames = []
+            for frame in getattr(layer, "frames", []):
+                drawing = getattr(frame, "drawing", None)
+                frames.append({"frame": getattr(frame, "frame_number", None),
+                               "strokes": len(getattr(drawing, "strokes", [])) if drawing else 0})
+            layers.append({"name": layer.name, "opacity": getattr(layer, "opacity", None),
+                           "frames": frames})
+        return {"object": gp_obj.name, "data": gp_obj.data.name,
+                "collection": _gp_collection()[1], "layers": layers}
+    if verb == "to_mesh":
+        return _gp_to_mesh(gp_obj)
+    raise CommandError("E_BAD_ARGS", f"unsupported grease_pencil verb {verb!r}")
+
+
+def _gp_to_mesh(gp_obj: Any) -> dict:
+    """Convert a GP object to a mesh: data API first, object.convert second."""
+    new_from_object = getattr(bpy.data.meshes, "new_from_object", None)
+    problems: list[str] = []
+    if new_from_object is not None:
+        try:
+            depsgraph = bpy.context.evaluated_depsgraph_get()
+            mesh = new_from_object(gp_obj, preserve_all_data_layers=True, depsgraph=depsgraph)
+        except TypeError:
+            mesh = new_from_object(gp_obj)
+        except Exception as exc:  # noqa: BLE001 - fall through to the operator
+            problems.append(f"new_from_object: {exc}")
+            mesh = None
+        if mesh is not None and len(mesh.vertices):
+            created = bpy.data.objects.new(gp_obj.name + ".Mesh", mesh)
+            _link_object(created)
+            return {"object": gp_obj.name, "method": "data.new_from_object",
+                    "mesh": mesh.name, "created": created.name,
+                    "verts": len(mesh.vertices), "faces": len(mesh.polygons)}
+        problems.append("new_from_object produced no vertices")
+    view_layer = bpy.context.view_layer
+    try:
+        for other in view_layer.objects:
+            other.select_set(False)
+        gp_obj.select_set(True)
+        view_layer.objects.active = gp_obj
+        bpy.ops.object.convert(target="MESH")
+        if gp_obj.type == "MESH" and gp_obj.data is not None:
+            return {"object": gp_obj.name, "method": "object.convert",
+                    "mesh": gp_obj.data.name, "created": gp_obj.name,
+                    "verts": len(gp_obj.data.vertices),
+                    "faces": len(gp_obj.data.polygons)}
+        problems.append(f"object.convert left the object as {gp_obj.type}")
+    except Exception as exc:  # noqa: BLE001 - report the real reason
+        problems.append(f"object.convert: {exc}")
+    raise CommandError("E_FORBIDDEN",
+                       "could not convert grease pencil to a mesh; " + "; ".join(problems))
+
+
+# ------------------------------------------------------------------------ ui
+
+
+def _ui_window() -> Any:
+    window = getattr(bpy.context, "window", None)
+    if window is None:
+        raise CommandError("E_FORBIDDEN",
+                           "no window: this Blender session has no GUI window")
+    if getattr(window, "screen", None) is None:
+        raise CommandError("E_FORBIDDEN", "the window has no screen")
+    return window
+
+
+def _ui_areas(window: Any) -> list:
+    areas = list(getattr(getattr(window, "screen", None), "areas", []) or [])
+    if not areas:
+        raise CommandError("E_FORBIDDEN",
+                           "the window has no areas: background/headless sessions have no "
+                           "editors, and UI verbs need a GUI window")
+    return areas
+
+
+def _ui_area(window: Any, type_name: Any, index: Any = 0) -> Any:
+    areas = _ui_areas(window)
+    wanted = str(type_name or "").strip().upper()
+    if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+        raise CommandError("E_BAD_ARGS", "index must be a non-negative integer")
+    if not wanted:
+        return areas[0]
+    matches = [area for area in areas if str(getattr(area, "type", "")) == wanted]
+    if not matches:
+        available = sorted({str(getattr(area, "type", "")) for area in areas})
+        raise CommandError("E_NOT_FOUND", f"no {wanted} area; available: {available}")
+    if index >= len(matches):
+        raise CommandError("E_BAD_ARGS",
+                           f"index {index} is outside 0..{len(matches) - 1} for {wanted}")
+    return matches[index]
+
+
+def _ui_space(area: Any) -> Any:
+    spaces = getattr(area, "spaces", None)
+    space = getattr(spaces, "active", None) if spaces is not None else None
+    if space is None:
+        raise CommandError("E_NOT_FOUND", f"area {getattr(area, 'type', '?')} has no space")
+    return space
+
+
+def _ui_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "list_areas":
+        window = _ui_window()
+        areas = _ui_areas(window)
+        screen = getattr(window, "screen", None)
+        return {"screen": getattr(screen, "name", None),
+                "workspace": getattr(getattr(window, "workspace", None), "name", None),
+                "areas": [{"index": index, "type": getattr(area, "type", ""),
+                           "ui_type": getattr(area, "ui_type", ""),
+                           "x": getattr(area, "x", 0), "y": getattr(area, "y", 0),
+                           "width": getattr(area, "width", 0),
+                           "height": getattr(area, "height", 0)}
+                          for index, area in enumerate(areas)]}
+    if verb == "screenshot":
+        window = _ui_window()
+        area = _ui_area(window, props.get("area", "VIEW_3D"), props.get("index", 0))
+        if "path" not in props:
+            raise CommandError("E_BAD_ARGS", "screenshot needs path")
+        path = plan.absolute_path(props["path"], "path")
+        directory = os.path.dirname(path)
+        if directory and not os.path.isdir(directory):
+            raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
+        override = {"window": window, "screen": window.screen, "area": area}
+        regions = list(getattr(area, "regions", []) or [])
+        if regions:
+            override["region"] = regions[0]
+        try:
+            with bpy.context.temp_override(**override):
+                bpy.ops.screen.screenshot_area(filepath=path)
+        except Exception as exc:  # noqa: BLE001 - poll/context failures are the answer
+            raise CommandError("E_FORBIDDEN", f"screenshot_area failed: {exc}") from exc
+        if not os.path.exists(path):
+            raise CommandError("E_INTERNAL", "screenshot operator produced no file")
+        return {"path": path, "bytes": os.path.getsize(path),
+                "area": getattr(area, "type", ""),
+                "width": getattr(area, "width", 0), "height": getattr(area, "height", 0)}
+    if verb == "area_type":
+        window = _ui_window()
+        area = _ui_area(window, props.get("area", ""), props.get("index", 0))
+        wanted = str(props.get("type", "")).strip().upper()
+        if not wanted:
+            raise CommandError("E_BAD_ARGS", "area_type needs type")
+        allowed = []
+        try:
+            allowed = [item.identifier for item in
+                       bpy.types.Area.bl_rna.properties["type"].enum_items]
+        except (AttributeError, KeyError):
+            allowed = []
+        if allowed and wanted not in allowed:
+            raise CommandError("E_BAD_ARGS", f"unknown area type {wanted!r}; use {allowed}")
+        previous = getattr(area, "type", None)
+        try:
+            area.type = wanted
+            return {"area": wanted, "previous": previous, "applied_via": "type"}
+        except (AttributeError, TypeError, RuntimeError):
+            try:
+                area.ui_type = wanted
+                return {"area": getattr(area, "type", wanted), "previous": previous,
+                        "applied_via": "ui_type"}
+            except (AttributeError, TypeError, RuntimeError) as exc:
+                raise CommandError(
+                    "E_UNSUPPORTED",
+                    f"this build does not allow switching area types from Python: {exc}")
+    if verb == "workspace":
+        window = _ui_window()
+        name = str(props.get("name", "")).strip()
+        if not name:
+            raise CommandError("E_BAD_ARGS", "workspace needs a name")
+        workspace = bpy.data.workspaces.get(name)
+        if workspace is None:
+            available = sorted(item.name for item in bpy.data.workspaces)
+            raise CommandError("E_NOT_FOUND", f"no workspace named {name!r}; available: {available}")
+        previous = getattr(getattr(window, "workspace", None), "name", None)
+        try:
+            window.workspace = workspace
+        except (AttributeError, TypeError, RuntimeError) as exc:
+            raise CommandError("E_FORBIDDEN", f"cannot switch workspace: {exc}") from exc
+        return {"workspace": workspace.name, "previous": previous}
+    if verb == "jump_to_object":
+        window = _ui_window()
+        area = _ui_area(window, "VIEW_3D")
+        space = _ui_space(area)
+        if str(getattr(space, "type", "")) != "VIEW_3D":
+            raise CommandError("E_BAD_ARGS", f"area {area.type} is not a 3D viewport")
+        name = str(props.get("object", "")).strip()
+        if not name:
+            raise CommandError("E_BAD_ARGS", "jump_to_object needs object")
+        item = _object(name)
+        target_location = item.matrix_world.translation
+        space.view_location = target_location
+        size = max(max(item.dimensions), 0.1)
+        space.view_distance = size * 2.5 + 1.0
+        selected = True
+        try:
+            item.select_set(True)
+            bpy.context.view_layer.objects.active = item
+        except (AttributeError, RuntimeError):
+            selected = False
+        return {"object": item.name, "view_location": list(target_location),
+                "view_distance": space.view_distance, "selected": selected}
+    if verb == "shading":
+        window = _ui_window()
+        area = _ui_area(window, props.get("area", "VIEW_3D"))
+        space = _ui_space(area)
+        shading = getattr(space, "shading", None)
+        if shading is None:
+            raise CommandError("E_NOT_FOUND", f"area {area.type} has no shading settings")
+        wanted = str(props.get("type", "")).strip().upper()
+        if not wanted:
+            raise CommandError("E_BAD_ARGS", "shading needs type")
+        allowed = list(SHADING_TYPES)
+        if hasattr(shading, "bl_rna"):
+            try:
+                allowed = [item.identifier for item in
+                           shading.bl_rna.properties["type"].enum_items]
+            except (AttributeError, KeyError):
+                pass
+        if wanted not in allowed:
+            raise CommandError("E_BAD_ARGS", f"unknown shading {wanted!r}; use {allowed}")
+        previous = shading.type
+        try:
+            shading.type = wanted
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise CommandError("E_BAD_ARGS", f"cannot set shading.type: {exc}") from exc
+        return {"type": wanted, "previous": previous, "area": area.type}
+    raise CommandError("E_BAD_ARGS", f"unsupported ui verb {verb!r}")
+
+
+SHADING_TYPES = ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED")
+
+
+# --------------------------------------------------------------- preferences
+
+
+def _prefs() -> Any:
+    prefs = getattr(bpy.context, "preferences", None)
+    if prefs is None:
+        raise CommandError("E_UNSUPPORTED", "bpy.context.preferences is unavailable")
+    return prefs
+
+
+def _prefs_addon(module: str) -> Any:
+    addons = getattr(_prefs(), "addons", None)
+    if addons is None:
+        raise CommandError("E_UNSUPPORTED", "preferences.addons is unavailable")
+    entry = addons.get(module) if hasattr(addons, "get") else None
+    if entry is None:
+        raise CommandError("E_NOT_FOUND", f"add-on {module!r} is not enabled")
+    return entry
+
+
+def _prefs_start(parts: list[str]) -> tuple[Any, list[str], str]:
+    """Resolve the container a dotted preference path starts from."""
+    prefs = _prefs()
+    if parts[0] == "addons":
+        if len(parts) < 3:
+            raise CommandError("E_BAD_ARGS",
+                               "add-on preferences need addons.<module>.<property>")
+        module = parts[1]
+        entry = _prefs_addon(module)
+        container = getattr(entry, "preferences", None)
+        if container is None:
+            raise CommandError("E_NOT_FOUND", f"add-on {module!r} has no preferences")
+        return container, parts[2:], f"addons.{module}"
+    return prefs, parts, "preferences"
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, (bool, int, float, str)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if hasattr(value, "__len__") and hasattr(value, "__getitem__"):
+        try:
+            return [_jsonable(item) for item in value]
+        except TypeError:
+            pass
+    return str(value)
+
+
+def _prefs_walk(container: Any, parts: list[str], label: str) -> Any:
+    node = container
+    for part in parts:
+        if not hasattr(node, part):
+            raise CommandError("E_NOT_FOUND", f"{label}: no property {part!r}")
+        node = getattr(node, part)
+    return node
+
+
+def _prefs_set(props: dict) -> dict:
+    parts = plan.dotted_path(props.get("path"))
+    if "value" not in props:
+        raise CommandError("E_BAD_ARGS", "preferences.set needs value")
+    container, rest, label = _prefs_start(parts)
+    parent = _prefs_walk(container, rest[:-1], label)
+    key = rest[-1]
+    if not hasattr(parent, key):
+        raise CommandError("E_NOT_FOUND", f"{label}: no property {key!r}")
+    current = getattr(parent, key)
+    value = plan.coerce_like(current, props["value"], f"{label}.{'.'.join(rest)}")
+    try:
+        setattr(parent, key, value)
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise CommandError("E_BAD_ARGS", f"cannot set {label}.{'.'.join(rest)}: {exc}") from exc
+    return {"path": props["path"], "before": _jsonable(current),
+            "after": _jsonable(getattr(parent, key)), "needs_save": True}
+
+
+def _prefs_addon_toggle(verb: str, props: dict) -> dict:
+    module = str(props.get("module", "")).strip()
+    if not module:
+        raise CommandError("E_BAD_ARGS", "module is required")
+    package = str(globals().get("__package__") or "bkit")
+    if verb == "addon_disable" and module in (package, "bkit"):
+        raise CommandError("E_FORBIDDEN",
+                           f"refusing to disable {module!r}: it is the running bridge add-on")
+    operator = (bpy.ops.preferences.addon_enable if verb == "addon_enable"
+                else bpy.ops.preferences.addon_disable)
+    try:
+        operator(module=module)
+    except (RuntimeError, TypeError) as exc:
+        raise CommandError("E_BAD_ARGS", f"cannot {verb} {module!r}: {exc}") from exc
+    addons = getattr(_prefs(), "addons", None)
+    enabled = bool(addons is not None and hasattr(addons, "get") and addons.get(module))
+    saved = False
+    if props.get("save"):
+        try:
+            bpy.ops.wm.save_userpref()
+            saved = True
+        except (RuntimeError, TypeError) as exc:
+            raise CommandError("E_INTERNAL", f"could not save user preferences: {exc}") from exc
+    return {"module": module, "enabled": enabled, "saved": saved,
+            "persisted": saved, "needs_save": not saved, "needs_restart": False,
+            "note": "add-on toggles apply immediately; only save=true writes userpref.blend"}
+
+
+def _prefs_theme(props: dict) -> dict:
+    prefs = _prefs()
+    themes = getattr(prefs, "themes", None)
+    if themes is None or not len(themes):
+        raise CommandError("E_UNSUPPORTED", "preferences.themes is unavailable")
+    names = [theme.name for theme in themes]
+    preset = str(props.get("preset", "")).strip()
+    if not preset:
+        return {"themes": names, "active": names[0] if names else None,
+                "note": "pass preset=<name> to copy that theme into the active slot"}
+    source = next((theme for theme in themes if theme.name == preset), None)
+    if source is None:
+        raise CommandError("E_NOT_FOUND", f"no theme named {preset!r}; available: {names}")
+    target = themes[0]
+    if target == source:
+        return {"applied": source.name, "properties": 0, "already": True, "needs_save": False}
+    applied = 0
+    for prop in source.bl_rna.properties:
+        name = prop.identifier
+        if name in ("rna_type", "name") or getattr(prop, "is_readonly", False):
+            continue
+        try:
+            setattr(target, name, getattr(source, name))
+            applied += 1
+        except (AttributeError, TypeError, ValueError):
+            continue
+    return {"applied": source.name, "properties": applied, "needs_save": True,
+            "note": "the active theme slot is overwritten; save_userpref writes it"}
+
+
+def _prefs_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb in ("addon_enable", "addon_disable"):
+        return _prefs_addon_toggle(verb, props)
+    if verb == "get":
+        parts = plan.dotted_path(props.get("path"))
+        container, rest, label = _prefs_start(parts)
+        return {"path": props["path"],
+                "value": _jsonable(_prefs_walk(container, rest, label))}
+    if verb == "set":
+        return _prefs_set(props)
+    if verb == "list_addons":
+        prefs = _prefs()
+        addons = getattr(prefs, "addons", {})
+        modules = sorted(addons.keys()) if hasattr(addons, "keys") else []
+        items = []
+        for module in modules:
+            entry = addons[module]
+            info = getattr(entry, "bl_info", None) or {}
+            version = info.get("version")
+            items.append({
+                "module": module,
+                "name": info.get("name") or module,
+                "version": ".".join(str(part) for part in version) if version else None,
+                "enabled": True,
+            })
+        return {"addons": items, "count": len(items),
+                "note": "Blender lists only enabled add-ons here"}
+    if verb == "theme":
+        return _prefs_theme(props)
+    raise CommandError("E_BAD_ARGS", f"unsupported preferences verb {verb!r}")
+
 # ------------------------------------------------------------------ precheck
 #
 # validate() runs before apply() for single steps and for txn dry runs, so a
@@ -1165,6 +1935,94 @@ def _io_precheck(target: str, verb: str, props: dict) -> None:
 def _file_precheck(target: str, verb: str, props: dict) -> None:
     if verb == "save_as" or (verb == "save" and "path" in props):
         plan.absolute_path(props.get("path"), "path")
+
+
+def _vse_precheck(target: str, verb: str, props: dict) -> None:
+    if verb in VSE_ADD_VERBS:
+        if "path" not in props:
+            raise CommandError("E_BAD_ARGS", "path is required for this strip")
+        plan.absolute_path(props["path"], "path")
+        plan.vse_channel(props.get("channel", 1))
+        plan.vse_frame(props.get("frame_start", 1))
+    elif verb == "add_effect":
+        if not str(props.get("type", "")).strip():
+            raise CommandError("E_BAD_ARGS",
+                               "add_effect needs a type (COLOR, TEXT, CROSS, ADD, ...)")
+        plan.vse_channel(props.get("channel", 1))
+        plan.vse_frame(props.get("frame_start", 1))
+        plan.vse_length(props.get("length", 10))
+    elif verb == "trim":
+        plan.vse_trim(props)
+    elif verb == "split":
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "split needs frame")
+        plan.vse_frame(props["frame"])
+    elif verb == "set_render":
+        if "filepath" in props:
+            plan.absolute_path(props["filepath"], "filepath")
+        for key in ("resolution_x", "resolution_y"):
+            if key in props:
+                plan.vse_resolution(props[key], key)
+        if "fps" in props:
+            plan.vse_fps(props["fps"])
+        if "frame_start" in props:
+            plan.vse_frame(props["frame_start"], "frame_start")
+        if "frame_end" in props:
+            plan.vse_frame(props["frame_end"], "frame_end")
+
+
+def _gp_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "add_layer":
+        if "opacity" in props:
+            plan.gp_opacity(props["opacity"])
+    elif verb == "add_frame":
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "add_frame needs frame")
+        plan.vse_frame(props["frame"], "frame")
+    elif verb == "set_stroke":
+        plan.gp_points(props.get("points"))
+        if "frame" not in props:
+            raise CommandError("E_BAD_ARGS", "set_stroke needs frame")
+        plan.vse_frame(props["frame"], "frame")
+        if "radius" in props:
+            plan.gp_radius(props["radius"])
+        if "color" in props:
+            plan.gp_color(props["color"])
+
+
+def _ui_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "screenshot":
+        if "path" not in props:
+            raise CommandError("E_BAD_ARGS", "screenshot needs path")
+        plan.absolute_path(props["path"], "path")
+    elif verb == "area_type":
+        if not str(props.get("type", "")).strip():
+            raise CommandError("E_BAD_ARGS", "area_type needs type")
+    elif verb == "shading":
+        wanted = str(props.get("type", "")).strip().upper()
+        if wanted not in SHADING_TYPES:
+            raise CommandError("E_BAD_ARGS", f"unknown shading {wanted!r}; use {list(SHADING_TYPES)}")
+    elif verb == "workspace":
+        if not str(props.get("name", "")).strip():
+            raise CommandError("E_BAD_ARGS", "workspace needs a name")
+    elif verb == "jump_to_object":
+        if not str(props.get("object", "")).strip():
+            raise CommandError("E_BAD_ARGS", "jump_to_object needs object")
+
+
+def _prefs_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "get":
+        plan.dotted_path(props.get("path"))
+    elif verb == "set":
+        plan.dotted_path(props.get("path"))
+        if "value" not in props:
+            raise CommandError("E_BAD_ARGS", "preferences.set needs value")
+    elif verb in ("addon_enable", "addon_disable"):
+        if not str(props.get("module", "")).strip():
+            raise CommandError("E_BAD_ARGS", "module is required")
+    elif verb == "theme" and "preset" in props:
+        if not isinstance(props["preset"], str):
+            raise CommandError("E_BAD_ARGS", "preset must be a string")
 
 
 # -------------------------------------------------------------------- domains
@@ -1338,6 +2196,78 @@ DOMAINS: dict[str, dict] = {
         "no_target_verbs": ("save", "save_as", "new"),
         "precheck": _file_precheck,
         "apply": _file_apply,
+    },
+    "vse": {
+        "label": "Video Sequence Editor (editor, strips, trim, split, render settings)",
+        "verbs": {
+            "create_editor": {},
+            "add_movie": {"path": Str, "channel": Int, "frame_start": Int, "name": Str},
+            "add_image": {"path": Str, "channel": Int, "frame_start": Int, "name": Str},
+            "add_sound": {"path": Str, "channel": Int, "frame_start": Int, "name": Str},
+            "add_effect": {"type": Str, "channel": Int, "frame_start": Int,
+                           "length": Int, "name": Str},
+            "set": {"name": Str, "*": Any_},
+            "trim": {"name": Str, "frame_start": Int, "frame_end": Int},
+            "split": {"name": Str, "frame": Int},
+            "remove": {"name": Str},
+            "list": {},
+            "set_render": {"filepath": Str, "resolution_x": Int, "resolution_y": Int,
+                           "fps": Int, "frame_start": Int, "frame_end": Int},
+        },
+        "target_kind": "vse",
+        "no_target_verbs": ("create_editor", "add_movie", "add_image", "add_sound",
+                            "add_effect", "set", "trim", "split", "remove", "list",
+                            "set_render"),
+        "precheck": _vse_precheck,
+        "apply": _vse_apply,
+    },
+    "grease_pencil": {
+        "label": "Grease Pencil v3 (datablock, layers, frames, stroke points, to mesh)",
+        "verbs": {
+            "create": {"location": Vec3},
+            "add_layer": {"object": Str, "name": Str, "opacity": Float},
+            "add_frame": {"object": Str, "layer": Str, "frame": Int},
+            "set_stroke": {"object": Str, "layer": Str, "frame": Int, "points": Any_,
+                           "radius": Float, "color": Any_, "cyclic": Bool},
+            "list": {"object": Str},
+            "to_mesh": {"object": Str},
+        },
+        "target_kind": "grease_pencil",
+        "no_target_verbs": ("create", "add_layer", "add_frame", "set_stroke", "list", "to_mesh"),
+        "precheck": _gp_precheck,
+        "apply": _gp_apply,
+    },
+    "ui": {
+        "label": "GUI-only window surface (screenshot, area type, workspace, jump, shading)",
+        "verbs": {
+            "screenshot": {"area": Str, "index": Int, "path": Str},
+            "area_type": {"area": Str, "index": Int, "type": Str},
+            "workspace": {"name": Str},
+            "jump_to_object": {"object": Str},
+            "shading": {"area": Str, "type": Str},
+            "list_areas": {},
+        },
+        "target_kind": "ui",
+        "no_target_verbs": ("screenshot", "area_type", "workspace", "jump_to_object",
+                            "shading", "list_areas"),
+        "precheck": _ui_precheck,
+        "apply": _ui_apply,
+    },
+    "preferences": {
+        "label": "User preferences and add-on toggles (get/set, addons, theme)",
+        "verbs": {
+            "addon_enable": {"module": Str, "save": Bool},
+            "addon_disable": {"module": Str, "save": Bool},
+            "get": {"path": Str},
+            "set": {"path": Str, "value": Any_},
+            "list_addons": {},
+            "theme": {"preset": Str},
+        },
+        "target_kind": "preferences",
+        "no_target_verbs": ("addon_enable", "addon_disable", "get", "set",
+                            "list_addons", "theme"),
+        "precheck": _prefs_precheck,
+        "apply": _prefs_apply,
     },
     "text": {
         "label": "Text blocks stored in the .blend (create, write, run, list, remove)",
