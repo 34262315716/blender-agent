@@ -2336,7 +2336,6 @@ def edit(target: str, domain: str, verb: str, props: dict) -> dict:
     result = DOMAINS[domain]["apply"](target, obj, verb, checked)
     return {"target": target, "domain": domain, "verb": verb, **result}
 
-
 from bkit import domains_rig as _ext_rig  # noqa: E402
 DOMAINS.update(_ext_rig.DOMAINS)
 # Extension domains live in their own modules; registration stays at the end so
@@ -2350,3 +2349,11 @@ DOMAINS.update(_ext_stage.DOMAINS)
 
 from bkit import domains_shading as _ext_shading
 DOMAINS.update(_ext_shading.DOMAINS)
+
+# geometry branch: geometry nodes, headless sculpt and mesh completion
+from bkit import domains_geometry_nodes as _ext_geometry_nodes
+DOMAINS.update(_ext_geometry_nodes.DOMAINS)
+from bkit import domains_sculpt as _ext_sculpt
+DOMAINS.update(_ext_sculpt.DOMAINS)
+from bkit import domains_meshx as _ext_meshx
+DOMAINS.update(_ext_meshx.DOMAINS)

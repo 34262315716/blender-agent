@@ -408,12 +408,22 @@ def install():
 
     context = bpy.context
     context.mode = "OBJECT"
+    # Keep the shared view-layer table: other fake extensions (rig, geometry)
+    # put membership semantics on it, and replacing it here loses them.
     view_layer = context.view_layer
-    setattr(view_layer, "objects", FakeViewLayerObjects(context))
+    objects = getattr(view_layer, "objects", None)
+    if objects is None:
+        setattr(view_layer, "objects", fake_bpy.FakeViewLayerObjects(context.scene))
 
     ops = bpy.ops
-    ops.object = types.SimpleNamespace(
-        mode_set=fake_bpy.FakeOperator("mode_set", ("mode",), _mode_set))
+    # Merge into ops.object: rig/physics installs parent_set, forcefield_toggle
+    # and a richer mode_set here, and a wholesale replacement would drop them.
+    object_ops = getattr(ops, "object", None)
+    if object_ops is None:
+        object_ops = types.SimpleNamespace()
+        ops.object = object_ops
+    if not hasattr(object_ops, "mode_set"):
+        object_ops.mode_set = fake_bpy.FakeOperator("mode_set", ("mode",), _mode_set)
     ops.mesh = types.SimpleNamespace(
         select_all=fake_bpy.FakeOperator("select_all", ("action",), _mesh_select_all))
     ops.uv = types.SimpleNamespace(
