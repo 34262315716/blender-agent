@@ -125,6 +125,74 @@ class FakeSplines:
         return self._items[index]
 
 
+class FakeCurveProfilePoint:
+    def __init__(self, x=0.0, y=0.0):
+        self.location = [float(x), float(y)]
+        self.handle_type_1 = "AUTO"
+        self.handle_type_2 = "AUTO"
+        self.select = False
+
+
+class FakeCurveProfilePoints:
+    def __init__(self, points=()):
+        self._items = [FakeCurveProfilePoint(x, y) for x, y in points]
+
+    def add(self, x, y):
+        if isinstance(x, bool) or isinstance(y, bool) or                 not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
+            raise TypeError("CurveProfilePoints.add(x, y) takes two numbers")
+        point = FakeCurveProfilePoint(x, y)
+        self._items.append(point)
+        return point
+
+    def remove(self, point):
+        self._items.remove(point)
+
+    def __len__(self):
+        return len(self._items)
+
+    def __getitem__(self, index):
+        return self._items[index]
+
+    def __iter__(self):
+        return iter(self._items)
+
+
+class FakeCurveProfile:
+    """The embedded CurveProfile behind Curve.bevel_profile (5.3)."""
+
+    PRESETS = ("LINE", "SUPPORTS", "CORNICE", "CROWN", "STEPS")
+
+    def __init__(self):
+        self._preset = "LINE"
+        self._points = FakeCurveProfilePoints([(1.0, 0.0), (0.0, 1.0)])
+        self.use_clip = True
+        self.use_sample_even_lengths = False
+        self.use_sample_straight_edges = False
+
+    @property
+    def preset(self):
+        return self._preset
+
+    @preset.setter
+    def preset(self, value):
+        name = str(value).upper()
+        if name not in self.PRESETS:
+            raise TypeError(f"enum {value!r} not found in {self.PRESETS}")
+        self._preset = name
+        if name == "LINE":
+            self._points = FakeCurveProfilePoints([(1.0, 0.0), (0.0, 1.0)])
+
+    @property
+    def points(self):
+        return self._points
+
+    def update(self):
+        return None
+
+    def initialize(self, totsegments):
+        return None
+
+
 class FakeCurve:
     """Curve and Font data-blocks share this class, as they do in Blender."""
 
@@ -138,7 +206,10 @@ class FakeCurve:
         self.resolution_v = 12
         self.bevel_depth = 0.0
         self.bevel_resolution = 4
-        self.bevel_mode = "ROUND"
+        self._bevel_mode = "ROUND"
+        self._bevel_profile = None
+        self.bevel_object = None
+        self.taper_object = None
         self.extrude = 0.0
         self.offset = 0.0
         self.fill_mode = "FULL"
@@ -156,6 +227,27 @@ class FakeCurve:
         self.font = None
         self.materials = []
         self.shape_keys = None
+
+    @property
+    def bevel_mode(self):
+        return self._bevel_mode
+
+    @bevel_mode.setter
+    def bevel_mode(self, value):
+        name = str(value).upper()
+        if name not in ("ROUND", "OBJECT", "PROFILE"):
+            raise TypeError(f"enum {value!r} is not a bevel mode")
+        self._bevel_mode = name
+        if name == "PROFILE" and self._bevel_profile is None:
+            self._bevel_profile = FakeCurveProfile()
+
+    @property
+    def bevel_profile(self):
+        # Read-only in Blender; assigning it raises AttributeError there too.
+        return self._bevel_profile
+
+    def update_tag(self):
+        return None
 
     @property
     def object_type(self):

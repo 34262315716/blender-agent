@@ -31,6 +31,7 @@ MAX_POINTS = 200_000
 
 CURVE_KINDS = ("BEZIER", "NURBS", "POLY")
 CURVE_DIMENSIONS = ("2D", "3D")
+BEVEL_MODES = ("ROUND", "OBJECT", "PROFILE")
 # Curve.fill_mode is a *dynamic* enum: a 2D curve accepts the area-fill set
 # while a 3D curve accepts the bevel-cap set.  Both report FULL/BACK/FRONT/
 # HALF through bl_rna, but assigning FULL on a 2D curve raises TypeError.
@@ -248,7 +249,7 @@ def _blank_point(kind: str) -> dict:
                 "handle_right": [0.0, 0.0, 0.0],
                 "handle_left_type": "FREE", "handle_right_type": "FREE",
                 "radius": 1.0, "tilt": 0.0}
-    return {"co": [0.0, 0.0, 0.0, 1.0], "radius": 1.0, "tilt": 0.0}
+    return {"co": [0.0, 0.0, 0.0, 1.0], "radius": 1.0, "tilt": 0.0, "weight": 1.0}
 
 
 def _read_point(point: Any, kind: str) -> dict:
@@ -258,7 +259,8 @@ def _read_point(point: Any, kind: str) -> dict:
                 "handle_left_type": point.handle_left_type,
                 "handle_right_type": point.handle_right_type,
                 "radius": float(point.radius), "tilt": float(point.tilt)}
-    return {"co": list(point.co), "radius": float(point.radius), "tilt": float(point.tilt)}
+    return {"co": list(point.co), "radius": float(point.radius),
+            "tilt": float(point.tilt), "weight": float(point.weight)}
 
 
 def _write_point(point: Any, values: dict, kind: str) -> None:
@@ -271,6 +273,8 @@ def _write_point(point: Any, values: dict, kind: str) -> None:
             point.handle_right = values["handle_right"]
             point.handle_left_type = values["handle_left_type"]
             point.handle_right_type = values["handle_right_type"]
+        else:
+            point.weight = values.get("weight", 1.0)
     except (TypeError, ValueError, AttributeError) as exc:
         raise CommandError("E_BAD_ARGS", f"cannot write curve point: {exc}") from exc
 
@@ -428,13 +432,22 @@ def _curve_set_point(target: str, curve: Any, props: dict) -> dict:
     if "index" not in props:
         raise CommandError("E_BAD_ARGS", "set_point needs an index")
     index = _point_index(props.get("index"), len(points), required=True)
-    updated = [key for key in ("co", "handle_left", "handle_right", "radius", "tilt")
-               if key in props]
+    updated = [key for key in ("co", "handle_left", "handle_right", "radius", "tilt",
+                               "weight") if key in props]
     if not updated:
-        raise CommandError("E_BAD_ARGS",
-                           "nothing to set: pass co/handle_left/handle_right/radius/tilt")
+        raise CommandError(
+            "E_BAD_ARGS",
+            "nothing to set: pass co/handle_left/handle_right/radius/tilt/weight")
     if spline.type != "BEZIER" and ("handle_left" in props or "handle_right" in props):
         raise CommandError("E_BAD_ARGS", f"{spline.type} points have no bezier handles")
+    if spline.type == "BEZIER" and "weight" in props:
+        raise CommandError("E_BAD_ARGS",
+                           "BEZIER points have no weight; weight belongs to POLY/NURBS points")
+    weight = None
+    if "weight" in props:
+        weight = float(props["weight"])
+        if weight < 0:
+            raise CommandError("E_BAD_ARGS", "weight must not be negative")
     point = points[index]
     kind = spline.type
     if "co" in props:
@@ -449,8 +462,48 @@ def _curve_set_point(target: str, curve: Any, props: dict) -> dict:
                 setattr(point, key, float(props[key]))
             except (TypeError, ValueError) as exc:
                 raise CommandError("E_BAD_ARGS", f"cannot set {key}: {exc}") from exc
+    if weight is not None:
+        try:
+            point.weight = weight
+        except (TypeError, ValueError, AttributeError) as exc:
+            raise CommandError("E_BAD_ARGS", f"cannot set weight: {exc}") from exc
     return {"name": target, "index": index, "updated": updated,
-            "co": list(point.co)[:3], "points": len(points)}
+            "co": list(point.co)[:3], "points": len(points),
+            "weight": float(point.weight) if kind != "BEZIER" else None}
+
+
+def _curve_section_ref(value: Any, label: str, target: str) -> Any:
+    """Resolve a bevel/taper profile object by name and check its type."""
+    if not isinstance(value, str) or not value:
+        raise CommandError("E_BAD_ARGS", f"{label} must be an object name")
+    ref = bpy.data.objects.get(value)
+    if ref is None:
+        raise CommandError("E_NOT_FOUND", f"{label} {value!r} does not exist")
+    if ref.type != "CURVE":
+        raise CommandError("E_BAD_ARGS", f"{label} {value!r} is {ref.type}, not a CURVE")
+    if ref.name == target:
+        raise CommandError("E_BAD_ARGS", f"{label} must not be the curve itself")
+    return ref
+
+
+def _write_curve_profile(curve: Any, value: float) -> None:
+    """Blender 5.3 has no float Curve.bevel_profile; shape the CurveProfile.
+
+    The embedded profile is a read-only pointer to a CurveProfile struct.  A
+    three point profile from (0, 0) to (1, 1) with its middle point at
+    (0.5, value) gives a continuous square-to-round-ish shape control, and
+    profile.update() plus a depsgraph tag is what makes the sweep re-evaluate.
+    """
+    curve.bevel_mode = "PROFILE"
+    profile = curve.bevel_profile
+    profile.preset = "LINE"
+    points = profile.points
+    points[0].location = (0.0, 0.0)
+    points[1].location = (1.0, 1.0)
+    points.add(0.5, float(value))
+    profile.update()
+    curve.update_tag()
+    bpy.context.view_layer.update()
 
 
 def _curve_bevel(target: str, curve: Any, props: dict) -> dict:
@@ -468,14 +521,56 @@ def _curve_bevel(target: str, curve: Any, props: dict) -> dict:
             raise CommandError("E_BAD_ARGS",
                                f"fill_mode {fill_mode!r} is not valid for a "
                                f"{curve.dimensions} curve; use {', '.join(allowed)}")
+    mode = props.get("bevel_mode")
+    if mode is not None:
+        mode = str(mode).upper()
+        if mode not in BEVEL_MODES:
+            raise CommandError("E_BAD_ARGS",
+                               f"bevel_mode {mode!r} is not one of {', '.join(BEVEL_MODES)}")
+    bevel_object = None
+    if "bevel_object" in props:
+        bevel_object = _curve_section_ref(props["bevel_object"], "bevel_object", target)
+    taper_object = None
+    if "taper_object" in props:
+        taper_object = _curve_section_ref(props["taper_object"], "taper_object", target)
+    profile = None
+    if "bevel_profile" in props:
+        try:
+            profile = float(props["bevel_profile"])
+        except (TypeError, ValueError) as exc:
+            raise CommandError("E_BAD_ARGS", "bevel_profile must be a number") from exc
+        if not 0.0 <= profile <= 1.0:
+            raise CommandError("E_BAD_ARGS", "bevel_profile must be between 0 and 1")
+        if mode is not None and mode != "PROFILE":
+            raise CommandError("E_BAD_ARGS",
+                               "bevel_profile needs bevel_mode PROFILE (or omit bevel_mode)")
+        mode = "PROFILE"
+    if bevel_object is not None:
+        if mode is not None and mode != "OBJECT":
+            raise CommandError("E_BAD_ARGS",
+                               "bevel_object needs bevel_mode OBJECT (or omit bevel_mode)")
+        mode = "OBJECT"
+    # Everything is validated; only now touch the datablock.
     curve.bevel_depth = depth
     if resolution is not None:
         curve.bevel_resolution = int(resolution)
     if fill_mode is not None:
         curve.fill_mode = fill_mode
+    if bevel_object is not None:
+        curve.bevel_object = bevel_object
+    if taper_object is not None:
+        curve.taper_object = taper_object
+    if mode is not None and profile is None:
+        curve.bevel_mode = mode
+    if profile is not None:
+        _write_curve_profile(curve, profile)
     return {"name": target, "bevel_depth": float(curve.bevel_depth),
             "bevel_resolution": int(curve.bevel_resolution),
-            "fill_mode": curve.fill_mode}
+            "fill_mode": curve.fill_mode,
+            "bevel_mode": curve.bevel_mode,
+            "bevel_object": curve.bevel_object.name if curve.bevel_object else None,
+            "taper_object": curve.taper_object.name if curve.taper_object else None,
+            "bevel_profile": profile}
 
 
 def _curve_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -1148,8 +1243,11 @@ DOMAINS: dict[str, dict] = {
             "add_point": {"index": Int},
             "remove_point": {"index": Int},
             "set_point": {"index": Int, "co": Vec3, "handle_left": Vec3,
-                          "handle_right": Vec3, "radius": Float, "tilt": Float},
-            "bevel": {"depth": Float, "resolution": Int, "fill_mode": Str},
+                          "handle_right": Vec3, "radius": Float, "tilt": Float,
+                          "weight": Float},
+            "bevel": {"depth": Float, "resolution": Int, "fill_mode": Str,
+                      "bevel_mode": Str, "bevel_object": Str,
+                      "bevel_profile": Float, "taper_object": Str},
             "extrude": {"value": Float},
             "cyclic": {"closed": Bool},
             "convert_to_mesh": {},
