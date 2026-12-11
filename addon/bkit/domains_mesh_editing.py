@@ -46,6 +46,8 @@ VERBS: dict[str, dict] = {
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
     "set_skin_vertex": {"verts": Any_, "radius": Any_},
     "rip": {"edges": Any_, "verts": Any_},
+    "spin": {"center": Vec3, "axis": Any_, "steps": Int, "angle": Float,
+             "faces": Any_, "use_duplicate": Bool},
 }
 
 SELECT_MODES = ("SET", "ADD", "SUB", "ALL", "NONE", "INVERT")
@@ -873,6 +875,113 @@ def _rip(obj: Any, props: dict) -> dict:
     return result
 
 
+# ----------------------------------------------------------------------- spin
+
+SPIN_AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+
+
+def _spin_vec3(value: Any, name: str) -> tuple[float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise CommandError("E_BAD_ARGS", f"{name} must be three numbers")
+    numbers: list[float] = []
+    for index, item in enumerate(value):
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise CommandError("E_BAD_ARGS", f"{name}[{index}] must be a number")
+        number = float(item)
+        if not math.isfinite(number):
+            raise CommandError("E_BAD_ARGS",
+                               f"{name}[{index}] must be finite, got {number!r}")
+        numbers.append(number)
+    return (numbers[0], numbers[1], numbers[2])
+
+
+def _spin_axis(value: Any) -> tuple[float, float, float]:
+    if value is None:
+        return SPIN_AXES["Z"]
+    if isinstance(value, str):
+        key = value.strip().upper()
+        if key not in SPIN_AXES:
+            raise CommandError(
+                "E_BAD_ARGS",
+                f"spin axis must be 'X', 'Y', 'Z' or three numbers, not {value!r}")
+        return SPIN_AXES[key]
+    axis = _spin_vec3(value, "axis")
+    if not any(axis):
+        raise CommandError("E_BAD_ARGS", "spin axis must not be the zero vector")
+    return axis
+
+
+def _spin_center(value: Any) -> tuple[float, float, float]:
+    if value is None:
+        return (0.0, 0.0, 0.0)
+    return _spin_vec3(value, "center")
+
+
+def _spin_steps(value: Any) -> int:
+    if value is None:
+        return 6
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise CommandError("E_BAD_ARGS", "spin steps must be an integer >= 1")
+    if value < 1:
+        raise CommandError("E_BAD_ARGS", f"spin steps must be >= 1, got {value}")
+    return value
+
+
+def _spin_angle(value: Any) -> float:
+    if value is None:
+        return 360.0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise CommandError("E_BAD_ARGS", "spin angle must be a number of degrees")
+    angle = float(value)
+    if not math.isfinite(angle):
+        raise CommandError("E_BAD_ARGS", f"spin angle must be finite, got {angle!r}")
+    return angle
+
+
+def _spin_use_duplicate(value: Any) -> bool:
+    if value is None:
+        return False
+    if not isinstance(value, bool):
+        raise CommandError("E_BAD_ARGS", "spin use_duplicate must be a boolean")
+    return value
+
+
+def _spin(obj: Any, props: dict) -> dict:
+    """Sweep the picked faces around an axis, like Blender's Spin tool.
+
+    angle is in degrees (bmesh.ops.spin wants radians) and steps is the number
+    of copies produced: steps=1 rotates one duplicate into place. The fake
+    bmesh used by the unit tests only copies the profile faces; real Blender
+    also bridges consecutive steps with side faces, so the real-machine smoke
+    run is the authority on the resulting face count.
+    """
+    mesh = _mesh(obj)
+    center = _spin_center(props.get("center"))
+    axis = _spin_axis(props.get("axis"))
+    steps = _spin_steps(props.get("steps"))
+    angle = _spin_angle(props.get("angle"))
+    duplicate = _spin_use_duplicate(props.get("use_duplicate"))
+    before = _counts(mesh)
+    if not before["faces"]:
+        raise CommandError(
+            "E_BAD_ARGS", "spin needs at least one face; the mesh has no faces")
+    picked = props.get("faces")
+    if picked is None:
+        indices = list(range(before["faces"]))
+    else:
+        indices = _indices(picked, before["faces"], "faces")
+    with _bmesh(obj) as bm:
+        geom = [bm.faces[index] for index in indices]
+        bmesh.ops.spin(bm, geom=geom, cent=center, axis=axis,
+                       angle=math.radians(angle), steps=steps,
+                       use_duplicate=duplicate)
+    after = _counts(obj.data)
+    return {"object": _mesh_name(obj), "steps": steps, "angle": angle,
+            "faces": len(indices), "before": before, "after": after,
+            "added": {"verts": after["verts"] - before["verts"],
+                      "faces": after["faces"] - before["faces"]}}
+
+
 _HANDLERS = {
     "select": _select,
     "delete": _delete,
@@ -883,6 +992,7 @@ _HANDLERS = {
     "merge": _merge,
     "set_skin_vertex": _set_skin_vertex,
     "rip": _rip,
+    "spin": _spin,
 }
 
 
@@ -892,7 +1002,7 @@ def install(entry: dict) -> dict:
         return entry
     entry["verbs"].update(VERBS)
     entry["label"] = ("Mesh topology edits: extrude (region/normal/individual), "
-                      "bevel/inset/triangulate, selection sets, delete, rip, "
+                      "bevel/inset/triangulate, selection sets, delete, rip, spin, "
                       "fill/grid_fill/bridge, local transform, merge")
     fallback = entry["apply"]
 
