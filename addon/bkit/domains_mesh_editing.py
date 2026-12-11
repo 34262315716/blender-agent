@@ -42,7 +42,12 @@ VERBS: dict[str, dict] = {
     "fill": {"edges": Any_},
     "grid_fill": {"edges": Any_, "span": Int, "offset": Int, "simple_blend": Bool},
     "bridge": {"edges_a": Any_, "edges_b": Any_, "segments": Int},
-    "transform": {"verts": Any_, "matrix": Any_},
+    "bisect": {"plane_co": Vec3, "plane_no": Vec3, "clear_inner": Bool,
+               "clear_outer": Bool},
+    "circle": {"verts": Any_, "radius": Float},
+    "transform": {"verts": Any_, "matrix": Any_, "center": Vec3,
+                  "falloff_radius": Float, "falloff_type": Str,
+                  "falloff_invert": Bool},
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
     "set_skin_vertex": {"verts": Any_, "radius": Any_},
     "rip": {"edges": Any_, "verts": Any_},
@@ -65,6 +70,7 @@ DELETE_BM_CONTEXT = {
     ("FACE", "EDGES_VERTS"): "FACES",
 }
 MERGE_MODES = ("CENTER", "CURSOR", "COLLAPSE", "DISTANCE")
+FALLOFF_TYPES = ("SMOOTH", "LINEAR", "SPHERE", "ROOT", "CONSTANT")
 
 
 # --------------------------------------------------------------------- basics
@@ -426,7 +432,48 @@ def _matrix(values: Any) -> list[list[float]]:
     return [[float(item) for item in row] for row in rows]
 
 
+def _vec3_value(value: Any, name: str) -> tuple[float, float, float]:
+    if not isinstance(value, (list, tuple)) or len(value) != 3:
+        raise CommandError("E_BAD_ARGS", f"{name} must be three numbers")
+    try:
+        return tuple(float(item) for item in value)
+    except (TypeError, ValueError) as exc:
+        raise CommandError("E_BAD_ARGS", f"{name} must be three numbers") from exc
+
+
+def _bool_value(value: Any, name: str, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if not isinstance(value, bool):
+        raise CommandError("E_BAD_ARGS", f"{name} must be a boolean")
+    return value
+
+
+def _falloff_weight(kind: str, distance: float) -> float:
+    """Falloff weight: 1 at the centre, 0 at the radius and beyond."""
+    if distance <= 0.0:
+        return 1.0
+    if distance >= 1.0:
+        return 0.0
+    if kind == "SMOOTH":
+        return 1.0 - distance * distance * (3.0 - 2.0 * distance)
+    if kind == "SPHERE":
+        return math.sqrt(max(0.0, 1.0 - distance * distance))
+    if kind == "ROOT":
+        return math.sqrt(max(0.0, 1.0 - distance))
+    if kind == "CONSTANT":
+        return 1.0
+    return 1.0 - distance  # LINEAR
+
+
 def _transform(obj: Any, props: dict) -> dict:
+    """Apply a 4x4 matrix to the picked vertices, with optional falloff.
+
+    falloff_radius turns the plain matrix into a proportional edit: every
+    vertex moves by weight * (matrix @ co - co), where the weight comes from
+    the distance to center (normalised by the radius). Without a radius the
+    matrix is applied verbatim, which keeps the pre-falloff behaviour.
+    """
     mesh = _mesh(obj)
     rows = _matrix(props.get("matrix"))
     picked = props.get("verts")
@@ -436,16 +483,54 @@ def _transform(obj: Any, props: dict) -> dict:
         indices = _indices(picked, len(mesh.vertices), "verts", allow_empty=False)
     if not indices:
         raise CommandError("E_BAD_ARGS", "no vertices to transform")
-    for index in indices:
-        vertex = mesh.vertices[index]
-        x, y, z = _co(vertex)
-        mesh.vertices[index].co = (
+
+    falloff_radius = props.get("falloff_radius")
+    if falloff_radius is not None:
+        falloff_radius = float(falloff_radius)
+        if falloff_radius <= 0.0:
+            raise CommandError("E_BAD_ARGS", "falloff_radius must be positive")
+    falloff_type = str(props.get("falloff_type", "LINEAR")).upper()
+    if falloff_type not in FALLOFF_TYPES:
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"falloff_type must be one of {list(FALLOFF_TYPES)}, not {falloff_type!r}")
+    falloff_invert = _bool_value(props.get("falloff_invert"), "falloff_invert")
+
+    originals = [_co(mesh.vertices[index]) for index in indices]
+    raw_center = props.get("center")
+    if raw_center is None:
+        center = tuple(sum(position[axis] for position in originals) / len(originals)
+                       for axis in range(3))
+    else:
+        center = _vec3_value(raw_center, "center")
+
+    affected = 0
+    for index, (x, y, z) in zip(indices, originals):
+        if falloff_radius is None:
+            weight = 1.0
+        else:
+            distance = math.dist((x, y, z), center) / falloff_radius
+            weight = _falloff_weight(falloff_type, distance)
+            if falloff_invert:
+                weight = 1.0 - weight
+        if weight > 0.0:
+            affected += 1
+        target = (
             rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
             rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
             rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
         )
+        if falloff_radius is None:
+            moved = target
+        else:
+            moved = tuple(original + (destination - original) * weight
+                          for original, destination in zip((x, y, z), target))
+        mesh.vertices[index].co = moved
     mesh.update()
-    return {"object": _mesh_name(obj), "moved": len(indices),
+    return {"object": _mesh_name(obj), "moved": len(indices), "affected": affected,
+            "falloff": {"enabled": falloff_radius is not None,
+                        "center": list(center), "radius": falloff_radius,
+                        "type": falloff_type, "invert": falloff_invert},
             "total_verts": len(mesh.vertices)}
 
 
@@ -990,12 +1075,170 @@ def _spin(obj: Any, props: dict) -> dict:
                       "faces": after["faces"] - before["faces"]}}
 
 
+# --------------------------------------------------------------- bisect/circle
+
+
+def _cut_vert_count(result: Any) -> int:
+    """Vertices created by bmesh.ops.bisect_plane.
+
+    Real bmesh reports BMVert / BMEdge objects in geom_cut; the fake layer
+    reports raw vertex indices, so both shapes are counted.
+    """
+    total = 0
+    for item in (result or {}).get("geom_cut") or []:
+        if isinstance(item, int) or isinstance(item, bmesh.types.BMVert):
+            total += 1
+    return total
+
+
+def _bisect(obj: Any, props: dict) -> dict:
+    """Cut the mesh with a plane, like Blender's Bisect tool.
+
+    bmesh.ops.bisect_plane inserts the cut ring and optionally clears one side.
+    The fake bmesh only inserts the cut points (no face splitting, no side
+    removal), so the unit tests assert the cut vertices; the real-Blender smoke
+    run is the authority on split faces and cleared sides.
+    """
+    mesh = _mesh(obj)
+    plane_co = props.get("plane_co")
+    plane_no = props.get("plane_no")
+    if plane_co is None or plane_no is None:
+        raise CommandError("E_BAD_ARGS", "bisect needs plane_co and plane_no")
+    point = _vec3_value(plane_co, "plane_co")
+    normal = _vec3_value(plane_no, "plane_no")
+    if math.sqrt(sum(axis * axis for axis in normal)) <= 1e-12:
+        raise CommandError("E_BAD_ARGS", "plane_no must not be a zero vector")
+    clear_inner = _bool_value(props.get("clear_inner"), "clear_inner")
+    clear_outer = _bool_value(props.get("clear_outer"), "clear_outer")
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
+        result = bmesh.ops.bisect_plane(
+            bm, geom=geom, plane_co=point, plane_no=normal,
+            clear_inner=clear_inner, clear_outer=clear_outer) or {}
+        cut_verts = _cut_vert_count(result)
+    return {"object": _mesh_name(obj), "plane_co": list(point),
+            "plane_no": list(normal), "before": before,
+            "after": _counts(obj.data), "cut_verts": cut_verts}
+
+
+def _polygon_normal(points: list[tuple[float, float, float]]) -> tuple:
+    """Newell normal of one polygon (the fake polygons carry no normal field)."""
+    normal = [0.0, 0.0, 0.0]
+    count = len(points)
+    for index, current in enumerate(points):
+        following = points[(index + 1) % count]
+        normal[0] += (current[1] - following[1]) * (current[2] + following[2])
+        normal[1] += (current[2] - following[2]) * (current[0] + following[0])
+        normal[2] += (current[0] - following[0]) * (current[1] + following[1])
+    return (normal[0], normal[1], normal[2])
+
+
+def _dot(first: Any, second: Any) -> float:
+    return first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+
+
+def _cross(first: Any, second: Any) -> tuple:
+    return (first[1] * second[2] - first[2] * second[1],
+            first[2] * second[0] - first[0] * second[2],
+            first[0] * second[1] - first[1] * second[0])
+
+
+def _normalized(vector: Any) -> tuple:
+    length = math.sqrt(_dot(vector, vector))
+    if length <= 1e-12:
+        return (0.0, 0.0, 0.0)
+    return (vector[0] / length, vector[1] / length, vector[2] / length)
+
+
+def _average_normal(mesh: Any, wanted: set[int]) -> tuple:
+    """Area-weighted average normal of the faces touching the picked vertices."""
+    total = [0.0, 0.0, 0.0]
+    for polygon in mesh.polygons:
+        verts = [int(item) for item in polygon.vertices]
+        if not wanted.intersection(verts):
+            continue
+        normal = _polygon_normal([_co(mesh.vertices[index]) for index in verts])
+        for axis in range(3):
+            total[axis] += normal[axis]
+    unit = _normalized(total)
+    if unit == (0.0, 0.0, 0.0):
+        return (0.0, 0.0, 1.0)
+    return unit
+
+
+def _circle(obj: Any, props: dict) -> dict:
+    """Arrange the picked vertices into a circle, LoopTools-style.
+
+    The centre is the average of the picked vertices and the plane normal is
+    the average normal of the faces touching them (Z when there are no faces,
+    which is what a cloud of loose vertices gets). Each vertex keeps its own
+    angle around the centre and is pushed to the requested radius.
+    """
+    mesh = _mesh(obj)
+    picked = props.get("verts")
+    if picked is None:
+        indices = [index for index, vertex in enumerate(mesh.vertices)
+                   if getattr(vertex, "select", False)]
+        if not indices:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "circle needs verts=[...] or vertices selected in the mesh")
+    else:
+        indices = _indices(picked, len(mesh.vertices), "verts")
+    if len(indices) < 3:
+        raise CommandError(
+            "E_BAD_ARGS", f"circle needs at least 3 vertices, got {len(indices)}")
+
+    points = [_co(mesh.vertices[index]) for index in indices]
+    count = len(points)
+    center = tuple(sum(point[axis] for point in points) / count
+                   for axis in range(3))
+    normal = _average_normal(mesh, set(indices))
+    reference = (1.0, 0.0, 0.0)
+    if abs(_dot(normal, reference)) > 0.9:
+        reference = (0.0, 1.0, 0.0)
+    projection = _dot(normal, reference)
+    tangent = _normalized(tuple(reference[axis] - normal[axis] * projection
+                                for axis in range(3)))
+    if tangent == (0.0, 0.0, 0.0):  # reference parallel to the normal
+        tangent = _normalized(tuple((0.0, 1.0, 0.0)[axis]
+                                    - normal[axis] * _dot(normal, (0.0, 1.0, 0.0))
+                                    for axis in range(3)))
+    bitangent = _cross(normal, tangent)
+
+    raw_radius = props.get("radius")
+    if raw_radius is None:
+        radius = sum(math.dist(point, center) for point in points) / count
+        if radius <= 1e-9:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "all picked vertices sit on the centre; pass radius explicitly")
+    else:
+        radius = float(raw_radius)
+        if radius <= 0.0:
+            raise CommandError("E_BAD_ARGS", "circle radius must be positive")
+
+    for index, point in zip(indices, points):
+        offset = (point[0] - center[0], point[1] - center[1], point[2] - center[2])
+        angle = math.atan2(_dot(offset, bitangent), _dot(offset, tangent))
+        placed = tuple(center[axis] + tangent[axis] * (radius * math.cos(angle))
+                       + bitangent[axis] * (radius * math.sin(angle))
+                       for axis in range(3))
+        mesh.vertices[index].co = placed
+    mesh.update()
+    return {"object": _mesh_name(obj), "verts": len(indices),
+            "center": list(center), "radius": radius}
+
+
 _HANDLERS = {
     "select": _select,
     "delete": _delete,
     "fill": _fill,
     "grid_fill": _grid_fill,
     "bridge": _bridge,
+    "bisect": _bisect,
+    "circle": _circle,
     "transform": _transform,
     "merge": _merge,
     "set_skin_vertex": _set_skin_vertex,
@@ -1011,7 +1254,8 @@ def install(entry: dict) -> dict:
     entry["verbs"].update(VERBS)
     entry["label"] = ("Mesh topology edits: extrude (region/normal/individual), "
                       "bevel/inset/triangulate, selection sets, delete, rip, spin, "
-                      "fill/grid_fill/bridge, local transform, merge")
+                      "bisect, circle, fill/grid_fill/bridge, local transform with "
+                      "falloff, merge")
     fallback = entry["apply"]
 
     def apply(target: str, obj: Any, verb: str, props: dict) -> dict:
