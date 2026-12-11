@@ -19,9 +19,9 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 ## 步骤
 
-### 1. 参考图（bkit 无 image empty，见缺口）
+### 1. 参考图（object.empty_image）
 
-人类参数（视频 t=150 面板逐字读到，照此摆平面贴图近似）：
+人类参数（视频 t=150 面板逐字读到）：
 
 | 字段 | 值 |
 |---|---|
@@ -31,7 +31,13 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 | 不透明度 | 0.223 |
 | 图像 | cover1.jpg（sRGB） |
 
-绕行：`object.create shape=plane` 贴参考图材质，摆到正/侧视图位置；或干脆不摆图，直接按尺寸数字建。
+```text
+object.empty_image {path:"...cover1.jpg", size:5.0, depth:"FRONT", opacity:0.223,
+                    location:[0,-0.5,0]}
+```
+
+depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
+`object.set_visible {viewport:false}` 或 `{render:false}` 收掉。
 
 ### 2. 头部：细分 → 摆形 → 应用 → 删半边 → 镜像
 

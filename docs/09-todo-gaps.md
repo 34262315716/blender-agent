@@ -12,6 +12,8 @@
 
 **P1 四项（2026-12-11）**：挤出变体 `mesh.extrude mode`（REGION / ALONG_NORMAL / INDIVIDUAL）、断开 `mesh.rip`、对象可见性 `object.set_visible`、3D 光标 `scene.cursor`。
 
+**P2 四项（2026-12-11）**：吸附 `transform.snap`（GRID / CURSOR / VERTEX / SURFACE）、关联复制 `object.duplicate {linked}`、参考图 `object.empty_image`、旋绕 `mesh.spin`。
+
 ---
 
 ## P1 · 高频缺失（2026-12-11 已清空）
@@ -25,37 +27,14 @@
 
 ---
 
-## P2 · 常用但可绕
+## P2 · 常用但可绕（2026-12-11 已清空）
 
-### 5. 吸附 snap
-- **现状**：无。
-- **影响**：物体对物体、顶点对顶点、落在面上——人类靠 Ctrl 拖拽完成，AI 只能算坐标，稍微一偏就浮空或穿模。
-- **修法**：`transform.snap(target, mode="VERTEX"|"SURFACE"|"GRID"|"CURSOR", to=<目标>, axis="X"|"Y"|"Z"|"ALL")`。
-- **验收**：两个立方体，snap SURFACE 后包围盒在指定轴上刚好接触（间隙 0）。
+四项全部落地，真机回归 `tests/blender_p2_check.py` 通过。实测备忘：
 
-### 6. 衰减编辑（proportional editing）
-- **现状**：无。
-- **影响**：拖动一个顶点带动周围顶点平滑变形（做丘陵、布料、有机过渡）。
-- **修法**：`mesh.transform` 加 `falloff: {radius, type: "SMOOTH"|"LINEAR"|"SPHERE"|"ROOT", invert: bool}`，内部按到中心距离加权。
-- **验收**：把立方体顶面中心点抬高 0.5，falloff radius=1 时周围顶点按距离递减偏移。
-
-### 7. 旋绕 spin
-- **现状**：无。
-- **影响**：绕轴复制旋转出环形阵列（教程 2.4 花朵就是「旋绕 步数 7 / 角度 350° / 轴 Z」）。
-- **修法**：`mesh.spin(center=[...], axis="Z", steps=7, angle=350, use_duplicate=true)`。
-- **验收**：一个花瓣旋绕 7 步 350° 得到环形花，首尾留 10° 缺口。
-
-### 8. 关联复制 Alt+D
-- **现状**：`object.duplicate` 无 linked 参数，只能硬复制。
-- **影响**：改一个全变（栏杆、砖块、链条）。
-- **修法**：`object.duplicate(target, linked=true)`，共用同一个 mesh datablock。
-- **验收**：linked 复制两个，改其中一个顶点，另一个同步变。
-
-### 9. 参考图 Image Empty
-- **现状**：`object.create` 不支持 empty 图片。
-- **影响**：按参考图建模时，最直接的办法是把图放进场景当底（教程 2.8 小狐狸第一步）。
-- **修法**：`object.empty_image(name, path, size=5.0, depth="FRONT", opacity=0.22)`，写 `empty_display_type="IMAGE"` + `empty_image_offset` + 图像颜色 alpha。
-- **验收**：加载一张 jpg，视口/渲染里能看到半透明参考图，且不参与渲染遮挡（可设 hide_render）。
+- **`transform.snap`**：吸附的是**物体原点 location**，不是网格顶点。GRID 取整到 grid_size（默认 1.0）；CURSOR 落到 3D 光标；VERTEX/SURFACE 要 `to`，用 evaluated 对象的最近顶点/表面点再换算回世界坐标。`axis` 只改指定分量。有父级时按父空间换算 location。
+- **`object.duplicate {linked: true}`**：Alt+D 语义，副本与原件共用同一个 mesh datablock；改一边顶点另一边同步（真机实测）。缺省仍是 Shift+D 硬复制。
+- **`object.empty_image`**：参考图空物体。image 挂在 `obj.data`（Object.type 仍是 EMPTY），必须同时设 `use_empty_image_alpha=True` 否则 color 的 alpha 不生效；`depth` FRONT/BACK 映射 `show_in_front`。文件不存在 E_NOT_FOUND。
+- **`mesh.spin`**：绕轴扫掠，angle 给**度**（内部转弧度），steps 是复制份数（上限 256）。真机 7 步 350° 单面 → 4v/1f 变 32v/30f。
 
 ---
 
@@ -91,8 +70,8 @@
 | 批 | 内容 | 理由 |
 |---|---|---|
 | 第一批 | ~~挤出变体、对象可见性、3D 光标、rip~~（**已完成 2026-12-11**） | 都是「每做一个模型都会碰到」的 |
-| 第二批（下一批） | 吸附、旋绕、关联复制、参考图 | 工作流级，缺了会系统性错位 |
-| 第三批 | 衰减编辑、LoopTools 圆环 | 造型辅助 |
+| 第二批 | ~~吸附、旋绕、关联复制、参考图~~（**已完成 2026-12-11**） | 工作流级，缺了会系统性错位 |
+| 第三批（下一批） | 衰减编辑、LoopTools 圆环、bisect 切面 | 造型辅助 |
 | 不做 | 交互式 knife | AI 用不上，bisect 已覆盖效果 |
 
 ---

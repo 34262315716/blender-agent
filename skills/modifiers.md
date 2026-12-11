@@ -113,9 +113,7 @@ bkit_edit target=对象 domain=transform verb=apply props={"scale":true}        
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 对象可见性（hide_viewport/hide_render） | object 域无此动词；用 `collection.set_visible` 把刀具放进独立集合再隐藏 | 需要单独隐藏一个对象时**做不了**，只能给它换集合 |
 | 视图随机色（建模时区分部件） | 无；用 `material.create` 给不同材质色 | 只能靠材质预览区分 |
-| 关联复制 Alt+D | `object.duplicate` 无 linked 参数 | 需要共享网格数据时**做不了**，只能复制后各自改 |
-| 空物体显示类型 | 无 | 空物体只能保持默认显示 |
+| 空物体显示类型 | 无法改（`object.empty_image` 只做 IMAGE 型） | 空物体保持默认显示或参考图 |
 
 原缺口里「应用修改器 / 应用缩放 / 纹理引用 / SIMPLE_DEFORM / SKIN / 晶格域」**均已补**，直接用上面命令。

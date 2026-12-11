@@ -62,10 +62,10 @@
 
 | 域 | 动词 | props |
 | --- | --- | --- |
-| `transform` | `set` | `location` / `rotation_euler` / `scale`（vec3） |
+| `transform` | `set` / `snap` | `location` / `rotation_euler` / `scale`（vec3）/ `mode`(GRID/CURSOR/VERTEX/SURFACE) / `to` / `axis`(ALL/X/Y/Z) / `grid_size` |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
-| `object` | `create` / `rename` / `delete` / `duplicate` / `set_visible` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `viewport` / `render` / `selectable`（后三个可选，至少给一个） |
-| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) |
+| `object` | `create` / `rename` / `delete` / `duplicate` / `empty_image` / `set_visible` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` |
+| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` / `spin` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) / `center`+`axis`+`steps`+`angle`（旋绕，angle 是度，steps ≤256） |
 | `material` | `create` / `assign` / `clear` / `remove` | `color`(vec3) / `metallic` / `roughness` / `alpha` / `name` |
 | `constraint` | `add` / `set` / `remove` | `type` / `name` / `*` |
 | `light` | `create` / `set` / `remove` | `type`(SUN/POINT/SPOT/AREA) / `energy` / `color` / `location` |
@@ -284,6 +284,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.transform` | verts / matrix | 只对指定顶点应用 4×4 矩阵，不动物体变换 |
 | `mesh.merge` | verts / mode / distance | mode: CENTER / CURSOR / COLLAPSE / DISTANCE |
 | `mesh.rip` | edges / verts | 断开（撕开）沿边剪缝。**真机行为**：`bmesh.ops.split_edges` 需要一条连续的边缝（≥2 条相邻边）才分出两侧；单条边在真机是 no-op。按 `verts` 给会取该顶点的全部相邻边，是更可靠的主路径。返回带 `split` 布尔：`false` 表示没撕开（附带 `warning`），调用方不用自己比 before/after |
+| `mesh.spin` | center / axis / steps / angle / faces / use_duplicate | 绕轴扫掠复制。angle 给**度**（内部转弧度），steps 是复制份数（≤256），axis 接受 X/Y/Z 或三分量向量 |
 | `meshx.loop_cut` | at / axis | 环切 |
 
 查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。
@@ -302,7 +303,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ### 规模
 
-41 个域；531 个单元测试（本轮 P1 前 499，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
+41 个域；583 个单元测试（P1 后 531，P2 后 583，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
 
 ### 技能层
 

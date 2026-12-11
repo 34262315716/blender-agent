@@ -61,11 +61,9 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 ~~~text
 1. 做一个花瓣：object.create shape=plane → SUBSURF levels=2 → 改顶点成花瓣
-2. 花瓣偏到一侧（轴心落在根部）
-3. 自己算矩阵（bkit 无旋绕）：
-   for i in range(7): angle = -320°/7 * i
-     object.duplicate → transform.set location=R(angle)@p, rotation_euler=[0,0,angle]
-4. 视频实测：7 步 × 320° → 8 瓣（第 8 瓣与原始重合，所以步数 7）
+2. 花瓣偏到一侧（轴心落在根部，center 给轴心坐标）
+3. mesh.spin {center:[轴心], axis:"Z", steps:7, angle:320, faces:[花瓣面]}
+4. 视频实测：7 步 × 320° → 8 瓣（第 8 瓣与原始重合，所以 steps 给 7）
 ~~~
 
 ### 套路 4：包裹流（树干 + 缩裹）——薄片贴曲面
@@ -124,15 +122,12 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 吸附（面投射/旋转对齐目标） | `bkit_query what=geometry` 拿面中心与法线，自己算落点与朝向 | 需要「拖一下自动贴面」的手感**做不了** |
 | 比例编辑（衰减编辑） | 逐点 `mesh.transform` | 拖一点带一片的连带变形**做不了** |
-| 旋绕工具（Spin） | 自己算旋转矩阵 + `object.duplicate` | 需要旋绕参数实时可调时**做不了**（矩阵写死） |
-| 参考图 empty | 平面 + 贴图材质 | 描图体验**做不了** |
-| 切刀 knife / 断开 rip | 无端面；用 `mesh.delete` + `mesh.fill` 近似 | 自由切割与真正撕开**做不了** |
+| 切刀 knife | 无端面；用 `meshx.loop_cut` 切整圈 | 自由线切割**做不了** |
 | LoopTools 圆环 | `mesh.inset` 近似 | 方孔变真圆**做不了** |
-| 3D 光标 | 无；直接用坐标参数代替 | 需要游标当中心时**做不了**（但可用坐标代替） |
+| 旋转对齐目标朝向 | `transform.snap` 只吸附**位置**，不改朝向 | 需要「贴到面上并转正」时**做不了**，自己算欧拉角 |
 
-原缺口里「应用修改器 / 删除 / 父子级」**均已补**，可直接用。
+原缺口里「应用修改器 / 删除 / 父子级 / 吸附 / 旋绕 / 参考图 empty / 3D 光标 / 断开 rip」**均已补**，可直接用。
 
 ## 附：练习验收清单
 
