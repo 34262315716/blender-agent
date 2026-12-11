@@ -12,6 +12,7 @@ records) to make assertions meaningful. They are not a Blender emulator.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import types
 
@@ -601,6 +602,57 @@ class _BmeshOps:
         mesh._faces = FakeBMFaceCollection(mesh._verts, faces)
         mesh.edges = FakeBMLayerCollection([])
         return {"geom": created}
+
+    @staticmethod
+    def spin(mesh, geom=None, cent=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0),
+             dvec=(0.0, 0.0, 0.0), angle=0.0, steps=1, use_merge=False,
+             use_duplicate=False, **kwargs):
+        """Sweep the picked faces: one rotated copy per step around the axis."""
+        targets = [tuple(int(item) for item in face) for face in (geom or [])]
+        targets = [face for face in targets if len(face) >= 3]
+        count = int(steps)
+        if not targets or count < 1:
+            return {"geom_last": []}
+        centre = [float(value) for value in cent]
+        normal = [float(value) for value in axis]
+        length = math.sqrt(sum(value * value for value in normal))
+        if length == 0.0:
+            return {"geom_last": []}
+        normal = [value / length for value in normal]
+        created = []
+        last_faces = []
+        for step in range(count):
+            radians = math.radians(float(angle)) * float(step + 1) / float(count)
+            mapping = {}
+            for face in targets:
+                for index in face:
+                    if index not in mapping:
+                        vertex = mesh._verts.new(_rotate_point(
+                            [float(value) for value in mesh.verts[index].co],
+                            centre, normal, radians))
+                        mapping[index] = vertex.index
+                        created.append(vertex)
+            last_faces = [tuple(mapping[index] for index in face) for face in targets]
+            mesh._faces = FakeBMFaceCollection(
+                mesh._verts, list(mesh.faces) + last_faces)
+        mesh.edges = FakeBMLayerCollection([])
+        return {"geom_last": last_faces}
+
+
+def _rotate_point(point, centre, axis, radians):
+    """Rodrigues rotation of one point around an axis through centre."""
+    px, py, pz = (point[0] - centre[0], point[1] - centre[1], point[2] - centre[2])
+    ax, ay, az = axis
+    cos_a = math.cos(radians)
+    sin_a = math.sin(radians)
+    dot = px * ax + py * ay + pz * az
+    cross = [ay * pz - az * py, az * px - ax * pz, ax * py - ay * px]
+    factor = 1.0 - cos_a
+    return [
+        centre[0] + px * cos_a + cross[0] * sin_a + ax * dot * factor,
+        centre[1] + py * cos_a + cross[1] * sin_a + ay * dot * factor,
+        centre[2] + pz * cos_a + cross[2] * sin_a + az * dot * factor,
+    ]
 
 
 def _bm_cycles(edges):
@@ -1301,6 +1353,10 @@ class FakeObject:
         self.hide_viewport = False
         self.hide_render = False
         self.hide_select = False
+        self.empty_display_type = "PLAIN_AXES"
+        self.empty_display_size = 1.0
+        self.empty_image_offset = [0.0, 0.0]
+        self.color = [1.0, 1.0, 1.0, 1.0]
         self._matrix_world = None
 
     @property
@@ -1362,6 +1418,18 @@ class FakeObject:
         clone.hide_render = self.hide_render
         clone.hide_select = self.hide_select
         return clone
+
+    def closest_point_on_mesh(self, point, distance=None):
+        """Nearest point on the local surface; the fake clamps to the bbox."""
+        vertices = getattr(self.data, "vertices", None)
+        if not vertices:
+            return (False, Vector([0.0, 0.0, 0.0]), Vector([0.0, 0.0, 1.0]), -1)
+        axes = [[float(vertex.co[axis]) for vertex in vertices] for axis in range(3)]
+        low = [min(values) for values in axes]
+        high = [max(values) for values in axes]
+        closest = Vector([min(max(float(point[axis]), low[axis]), high[axis])
+                          for axis in range(3)])
+        return (True, closest, Vector([0.0, 0.0, 1.0]), 0)
 
     def hide_get(self):
         return False
@@ -1946,9 +2014,35 @@ class FakeTexture:
 
 
 
+class FakeImage:
+    def __init__(self, name, filepath=""):
+        self.name = name
+        self.filepath = filepath
+        self.source = "FILE"
+        self.file_format = "PNG"
+        self.size = [64, 64]
+        self.has_data = True
+
+
+class FakeImageList(FakeNamedList):
+    """bpy.data.images: load() is how an empty_image verb gets its datablock."""
+
+    def load(self, filepath, check_existing=True):
+        path = str(filepath)
+        name = os.path.basename(path) or path
+        if check_existing:
+            found = self.get(name)
+            if found is not None:
+                return found
+        image = FakeImage(name, path)
+        self._items.append(image)
+        return image
+
+
 class FakeData:
     def __init__(self):
         self.objects = FakeObjectList()
+        self.images = FakeImageList(FakeImage)
         self.meshes = FakeMeshList(FakeMesh)
         self.materials = FakeNamedList(FakeMaterial)
         self.node_groups = FakeNamedList(FakeNodeGroup)
