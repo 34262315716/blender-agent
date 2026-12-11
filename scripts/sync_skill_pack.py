@@ -50,7 +50,9 @@ def main() -> int:
     target.mkdir(parents=True, exist_ok=True)
 
     written, unchanged, removed = [], [], []
-    sources = sorted(source.glob("*.md"))
+    # `_pack-entry.md` is the package entry template, not a member card.
+    sources = sorted(path for path in source.glob("*.md")
+                     if not path.name.startswith("_"))
     names = set()
     for path in sources:
         fields, body = parse_frontmatter(path.read_text(encoding="utf-8"))
@@ -71,7 +73,17 @@ def main() -> int:
             shutil.rmtree(existing)
             removed.append(existing.name)
 
+    entry = source / "_pack-entry.md"
+    entry_note = "未变"
+    if entry.is_file():
+        package_entry = target.parent / "SKILL.md"
+        entry_text = entry.read_text(encoding="utf-8")
+        if not package_entry.exists() or package_entry.read_text(encoding="utf-8") != entry_text:
+            package_entry.write_text(entry_text, encoding="utf-8")
+            entry_note = "已更新"
+
     print(f"目标: {target}")
+    print(f"入口 SKILL.md: {entry_note}")
     print(f"写入 {len(written)}: {', '.join(written) or '-'}")
     print(f"未变 {len(unchanged)}: {', '.join(unchanged) or '-'}")
     if removed:
