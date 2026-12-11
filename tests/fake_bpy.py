@@ -497,6 +497,96 @@ class _BmeshOps:
         _BmeshOps.remove_doubles(mesh, dist=1e-9)
         return None
 
+    @staticmethod
+    def extrude_face_region(mesh, geom=None, use_keep_orig=False, **kwargs):
+        """Copy the selected faces and stitch side walls around the opening.
+
+        Mirrors the bmesh contract bkit relies on: the returned "geom" holds the
+        freshly created vertices, so translating them moves the extruded cap.
+        The original faces are removed unless use_keep_orig is set.
+        """
+        targets = [tuple(int(item) for item in face) for face in (geom or [])]
+        targets = [face for face in targets if len(face) >= 3]
+        if not targets:
+            return {"geom": [], "faces": []}
+        original = [tuple(int(index) for index in face) for face in mesh.faces]
+        removed = [] if use_keep_orig else list(targets)
+        remaining = [face for face in original if face not in removed]
+        created_verts = []
+        by_old = {}
+        for face in targets:
+            for index in face:
+                if index not in by_old:
+                    vertex = mesh._verts.new(tuple(mesh.verts[index].co))
+                    by_old[index] = vertex.index
+                    created_verts.append(vertex)
+        created_faces = []
+        caps = []
+        for face in targets:
+            cap = tuple(by_old[index] for index in face)
+            caps.append(cap)
+            created_faces.append(cap)
+            for position in range(len(face)):
+                first = face[position]
+                second = face[(position + 1) % len(face)]
+                created_faces.append((first, second, by_old[second], by_old[first]))
+        mesh._faces = FakeBMFaceCollection(mesh._verts, remaining + created_faces)
+        mesh.edges = FakeBMLayerCollection([])
+        return {"geom": created_verts, "faces": created_faces, "caps": caps}
+
+    @staticmethod
+    def extrude_discrete_faces(mesh, faces=None, **kwargs):
+        """Per-face extrusion: every face gets its own copy, no shared walls."""
+        targets = [tuple(int(item) for item in face) for face in (faces or [])]
+        targets = [face for face in targets if len(face) >= 3]
+        if not targets:
+            return {"faces": []}
+        result = _BmeshOps.extrude_face_region(mesh, geom=targets)
+        return {"faces": result["caps"]}
+
+    @staticmethod
+    def translate(mesh, verts=None, vec=(0.0, 0.0, 0.0), **kwargs):
+        offset = [float(value) for value in vec]
+        for vertex in verts or []:
+            if isinstance(vertex, FakeBMVert):
+                vertex.co = Vector([value + delta
+                                    for value, delta in zip(vertex.co, offset)])
+        return None
+
+    @staticmethod
+    def split_edges(mesh, edges=None, **kwargs):
+        """Rip: give every face on the selected edges its own copy of the seam."""
+        targets = {tuple(sorted((int(edge[0]), int(edge[1])))) for edge in (edges or [])}
+        if not targets:
+            return {}
+        faces = []
+        created = []
+        owners = {}
+        duplicates = {}
+        for face in mesh.faces:
+            face = tuple(int(index) for index in face)
+            pairs = [tuple(sorted((face[position], face[(position + 1) % len(face)])))
+                     for position in range(len(face))]
+            seam = [pair for pair in pairs if pair in targets]
+            if not seam:
+                faces.append(face)
+                continue
+            corners = {index for pair in seam for index in pair}
+            rebuilt = []
+            for index in face:
+                if index not in corners or owners.setdefault(index, face) == face:
+                    rebuilt.append(index)
+                    continue
+                if index not in duplicates:
+                    vertex = mesh._verts.new(tuple(mesh.verts[index].co))
+                    duplicates[index] = vertex.index
+                    created.append(vertex)
+                rebuilt.append(duplicates[index])
+            faces.append(tuple(rebuilt))
+        mesh._faces = FakeBMFaceCollection(mesh._verts, faces)
+        mesh.edges = FakeBMLayerCollection([])
+        return {"geom": created}
+
 
 def _bm_cycles(edges):
     """Closed vertex cycles in a list of (a, b) edges; [] when not closed."""
@@ -1193,6 +1283,9 @@ class FakeObject:
         self._dimensions = None
         self.select = False
         self._selected = False
+        self.hide_viewport = False
+        self.hide_render = False
+        self.hide_select = False
         self._matrix_world = None
 
     @property
@@ -1250,6 +1343,9 @@ class FakeObject:
         clone.parent_bone = self.parent_bone
         clone.parent_vertices = list(self.parent_vertices)
         clone.matrix_parent_inverse = self.matrix_parent_inverse
+        clone.hide_viewport = self.hide_viewport
+        clone.hide_render = self.hide_render
+        clone.hide_select = self.hide_select
         return clone
 
     def hide_get(self):
@@ -1388,7 +1484,12 @@ class FakeScene:
         self.camera = None
         self.eevee = types.SimpleNamespace(taa_render_samples=64)
         self.cycles = types.SimpleNamespace(samples=128)
-        self.cursor = types.SimpleNamespace(location=[0.0, 0.0, 0.0])
+        self.cursor = types.SimpleNamespace(
+            location=[0.0, 0.0, 0.0],
+            rotation_euler=Euler([0.0, 0.0, 0.0]),
+            rotation_quaternion=[1.0, 0.0, 0.0, 0.0],
+            rotation_mode="XYZ",
+        )
         self.collection = FakeCollection(name + " Collection")
         self.sequence_editor = None
         self.frame_start = 1
