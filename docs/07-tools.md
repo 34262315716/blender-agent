@@ -256,3 +256,64 @@
 
 tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catalog 3）走 tests/fake_bpy.py 的假 bpy；tests/test_geometry_plan.py 增加 18 个纯逻辑测试（通道/帧/trim/GP 点与颜色/点分路径/类型转换）。
 
+
+
+---
+
+## 建模能力补齐（2026-12-04 ~ 12-11）
+
+> 依据：Kurt Blender 教程 7 集的「§AI 视角」逐条映射（人类建模动作 → bkit 动词），共 203 条人类操作。缺口按「多少集独立撞到」排序后分批补。详细待补清单见 [09-todo-gaps.md](09-todo-gaps.md)。
+
+### 批次一：P0 三条
+
+| 动词 | 说明 |
+|---|---|
+| `modifier.apply {name}` | 优先 `bpy.ops.object.modifier_apply`，失败回退数据层（临时关掉其它修改器、只求值目标、换 data）。**必须在 apply 前把 modifier.name/type 读进局部变量**——apply 后 datablock 被释放，再读 .name 在真机抛 UnicodeDecodeError（fake 测不出）。共享网格 E_CONFLICT |
+| `transform.apply {scale,rotation,location}` | 内部 `bpy.ops.object.transform_apply`，选中快照 + 只选目标 + finally 恢复；返回 before/after 的 scale 与 dimensions。有父级时给 warning |
+| `object.parent {parent,parent_type,parent_bone,parent_vertices,keep_transform}` / `object.parent_clear` | parent_type 支持 OBJECT/ARMATURE/BONE/CURVE/LATTICE/VERTEX；keep_transform 计算 `matrix_parent_inverse` 保持世界坐标；自环/循环/类型不符都有明确错误码 |
+
+### 批次二：网格编辑层（domains_mesh_editing.py）
+
+| 动词 | 参数 | 说明 |
+|---|---|---|
+| `mesh.select` | verts / edges / faces / mode | mode: SET / ADD / SUB / ALL / NONE / INVERT |
+| `mesh.delete` | kind / indices / context | kind: VERT/EDGE/FACE；context: ONLY/FACES/EDGES_VERTS，走 `bmesh.ops.delete` |
+| `mesh.fill` | edges | 用一圈边围成面（对应 F） |
+| `mesh.grid_fill` | edges / span / offset / simple_blend | 山格填充，**边数必须偶数**，奇数 E_BAD_ARGS |
+| `mesh.bridge` | edges_a / edges_b / segments | 桥接两圈边；segments>0 时两圈顶点数必须相等 |
+| `mesh.transform` | verts / matrix | 只对指定顶点应用 4×4 矩阵，不动物体变换 |
+| `mesh.merge` | verts / mode / distance | mode: CENTER / CURSOR / COLLAPSE / DISTANCE |
+| `meshx.loop_cut` | at / axis | 环切 |
+
+查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。
+
+> **MCP 客户端契约陷阱**：能力实现后若 `client/bkit_mcp.py` 里 `bkit_query` 的 `what` 枚举没同步放行，新查询调不到——能力有了等于白做。加动词时务必同步检查 client schema。
+
+### 批次三：修改器引用 / 曲线 / 晶格
+
+| 改动 | 说明 |
+|---|---|
+| `REF_TEXTURE` | `plan.py` 新增引用类型；`MODIFIER_REFS["DISPLACE"] = {texture: REF_TEXTURE, texture_coords_object: REF_OBJECT}`；`_lookup_ref` 加 `bpy.data.textures.get`。缺这一条时 `set texture="云絮"` 一路走到 setattr → TypeError → E_BAD_ARGS，置换修改器等于没加 |
+| SIMPLE_DEFORM / SKIN 白名单 | `MODIFIER_TYPES` 补两项；SIMPLE_DEFORM.origin → REF_OBJECT；新增 `mesh.set_skin_vertex {verts, radius}` 写蒙皮半径 |
+| `curve.bevel` 四参数 | `bevel_mode` / `bevel_object` / `bevel_profile` / `taper_object`。**5.3 差异**：`Curve.bevel_profile` 是只读 CurveProfile 指针（赋 float 报 AttributeError），实现为 3 点 profile，需 `profile.update()` + `curve.update_tag()` + `view_layer.update()` 才重算 |
+| NURBS 权重 | `curve.set_point` 加 `weight` |
+| `lattice` 域（新） | create / set / set_point / list / info。**5.3 差异**：`LatticePoint` 没有 radius（只有 co/co_deform/weight_softbody），radius 非 1.0 报 E_BAD_ARGS 并标 `radius_supported=false`；插值是 `interpolation_type_u/v/w` 三个枚举，域里同时写三轴；改分辨率会重置控制点 |
+
+### 规模
+
+41 个域；499 个单元测试（起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
+
+### 技能层
+
+`skills/` 下 9 张卡，经 MCP 的 `bkit_skill` 按需加载（不加载不占上下文）：
+
+| 卡 | 覆盖 |
+|---|---|
+| blockout / precision / assembly / material-authoring | 原有四张（白模、精度、装配、材质） |
+| mesh-editing | 选择/删除/填充/山格/桥接/挤出/内插/倒角/环切/融并/局部变换 |
+| modifiers | 细分/实体化/倒角/布尔/阵列/晶格/置换/简易形变/蒙皮 + 栈顺序纪律 |
+| curve-modeling | 曲线做管/藤蔓/弯叶 + 父子级 + 蒙皮 |
+| character-modeling | 按参考图做角色（小狐狸全流程） |
+| modeling-practice | 五个小模型串成一套练习 + 五条造型套路 |
+
+每张卡都有「缺口与绕行」一节，列出该技能用到但 bkit 还不支持的能力与替代做法。

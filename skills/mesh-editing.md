@@ -1,35 +1,131 @@
 ---
 name: mesh-editing
-description: 直接改网格拓扑（挤出、倒角、内插、三角化）；匹配「挤出」「环切」「倒角」「细分」「改拓扑」；注意这是不可逆操作，优先用修改器
-tools: bkit_query bkit_edit bkit_verify bkit_see
+description: 改网格拓扑：选择/删除/填充/山格填充/桥接/挤出/内插/倒角/环切/融并/局部顶点变换，全部有原生动词；匹配「挤出」「内插」「倒角」「环切」「挖洞」「封口」「桥接」「删面」「合并点」「选一圈」；改拓扑不可逆，能用修改器先用修改器
+tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 ---
 
 # 网格编辑
 
 ## 什么时候用
 
-只有在修改器做不了、或者必须改底层拓扑时才用。能用 `modifier` 的地方先试修改器。
+改底层拓扑时用：从基础体长出手脚耳朵、给管件加分段、把两个开口接起来、挖洞/封口、删掉多余的面、移动一组顶点。
+能靠修改器出效果的先试 `modifiers`（非破坏）；只有必须动顶点/面时才用 `mesh`。
 
-## 工具
+## 输入
 
-| 动词 | props | 说明 |
-| --- | --- | --- |
-| `extrude` | `offset`(vec3), `faces`(索引数组) | 挤出指定面（省略=所有面）并沿向量移动 |
-| `bevel` | `width`, `segments`, `edges`(索引数组) | 倒角指定边（省略=所有边） |
-| `inset` | `thickness`, `faces` | 内插指定面（省略=所有面） |
-| `triangulate` | `faces` | 三角化指定面（省略=所有面） |
+- 对象名（`bkit_query target=object what=list` 确认存在且是 MESH）
+- 要改的**索引**：面/边/顶点索引从 query 拿，不要凭位置猜
+- 要动的范围：先用 `what=neighbors|loops|connected|path` 把拓扑关系查出来
 
-面/边索引从 `bkit_query what="faces"` / `what="edges"` 拿（`index` 就是这里要的数），或者来自 `object.create` 建网格时 `faces` 的顺序。只改局部就传索引，别整片动。
+## 步骤
 
-## 流程
+### 1. 先查拓扑，再动手
 
-1. `bkit_query` 先读对象类型与面数，确认它是 MESH；要改局部先 `what="faces"` 取索引
-2. 一次只做一个动词，改完立即 `bkit_query` 读回顶点/面数
-3. `bkit_see` 渲一帧看效果
-4. 不满意就 Ctrl+Z——但注意：**bkit_edit 走的是直接写 data，不进 Operator 的 undo 组**，按下之前先确认这次改动你想不想要
+~~~text
+bkit_query target=object what=faces    name=对象 limit=500     # 面索引 + 顶点
+bkit_query target=object what=edges    name=对象 limit=500     # 边索引 + 顶点
+bkit_query target=object what=geometry name=对象               # 面中心/面积/法线
+bkit_query target=object what=neighbors name=对象 face=12      # 邻接
+bkit_query target=object what=loops     name=对象 edge=37      # 边环
+bkit_query target=object what=connected name=对象 face=12      # 连通块
+bkit_query target=object what=path      name=对象 face_a=3 face_b=9  # 最短路径
+~~~
 
-## 禁止
+`neighbors/loops/connected/path` 的参数名以 `bkit_catalog` 为准（快照未列全，调用前查一次）。
 
-- 不要连续多次 `mesh.*` 不加验证：每次改完都要读回数字
-- 不要用 mesh 操作替代修改器：倒角、布尔、细分优先用 `modifier`
-- 不要用它做批量对象：一次一个对象
+### 2. 选择：用 mesh.select 落地
+
+~~~text
+bkit_edit target=对象 domain=mesh verb=select props={"faces":[3,4,5],"mode":"ADD"}
+bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # 清空
+~~~
+
+`mode` 的取值（SET/ADD/SUB/TOGGLE/NONE 之类）以 catalog 为准；除 select 外，多数动词仍支持直接传 `faces`/`edges` 索引，**直接传索引更省一步**。
+
+### 3. 十个操作：全部有动词
+
+| 操作 | bkit 调用 | 关键参数 |
+|---|---|---|
+| 挤出 | `mesh.extrude {offset:[0,0,0.3], faces:[...]}` | offset 米；faces 可省（全选） |
+| 内插 | `mesh.inset {thickness:0.05, faces:[...]}` | thickness 米 |
+| 倒角 | `mesh.bevel {width:0.02, segments:2, edges:[...]}` | width 米 / segments 1–6 |
+| 环切 | `meshx.loop_cut {at:1, axis:"X"}` | at=第几段、axis=X/Y/Z |
+| 融并 | `mesh.merge {verts:[7,9], mode:"CENTER"}` | mode：到中心/游标/塌陷/距离等，取值查 catalog |
+| 删除 | `mesh.delete {kind:"FACE", indices:[12], context:"FACES"}` | kind=VERT/EDGE/FACE；context 决定是否连带 |
+| 填充 | `mesh.fill {edges:[...]}` | 给一圈边，封成一个面 |
+| 山格填充 | `mesh.grid_fill {edges:[...]}` | 边数必须偶数 |
+| 桥接 | `mesh.bridge {edges_a:[...], edges_b:[...], segments:1}` | 两圈边在同一物体 |
+| 局部顶点变换 | `mesh.transform {verts:[...], ...}` | 参数结构查 catalog（快照未列全） |
+| 分离 | `meshx.separate {type:"SELECTED", faces:[...]}` | LOOSE=按连通块，SELECTED=按面 |
+| 合并物体 | `meshx.join {objects:["A"], name:"B"}` | 名字数组 |
+| 三角化 | `mesh.triangulate {faces:[...]}` | 省略=全选 |
+
+**索引一律来自 query**；批量做多步用 `bkit_txn`（≤32 步，先 dry_run）。
+
+### 4. 一个完整例子：六边螺母
+
+~~~text
+1. object.create name=螺母 shape=cylinder size=1
+2. 自己算 6 个顶点坐标 → mesh.transform 或重建网格把它们排成正六边形
+3. mesh.inset thickness=0.15 faces=[顶面, 底面]          # 上下各内插一圈
+4. mesh.extrude offset=[0,0,-0.35] faces=[新内圈面]       # 挤厚度
+5. mesh.delete kind="FACE" indices=[内圈面] context="FACES"   # 挖孔
+6. mesh.bevel width=0.02 segments=2 edges=[上下两圈边]
+7. meshx.shade smooth=true
+~~~
+
+### 5. 参数怎么给
+
+人类 Ctrl+B 后滚轮调段数、鼠标拉宽度；AI 一次给死并读回：
+
+~~~text
+bkit_edit target=对象 domain=mesh verb=bevel props={"width":0.02,"segments":2,"edges":[36,37]}
+bkit_query target=object what=edges name=对象 limit=500   # 边数应约为原来 (2×segments+1) 倍
+~~~
+
+宽度典型 0.005–0.03 m；超过 0.05 m 要确认不是把零件倒没了。
+
+### 6. 环切与选择的小抄
+
+~~~text
+# 给一个圆柱体加 4 段环切（沿 Z）
+bkit_edit target=管 domain=meshx verb=loop_cut props={"at":4,"axis":"Z"}
+
+# 给一端封口：先查那一圈边，再 fill
+bkit_query target=object what=loops name=管 edge=12     # 拿到整圈边索引
+bkit_edit target=管 domain=mesh verb=fill props={"edges":[12,13,14,15,16,17,18,19]}
+
+# 两个开口桥接（同一边数）
+bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[...],"segments":1}
+~~~
+
+`loop_cut` 的 `at` 是「切成几段」不是「切在第几根边」，从中间切要配合后续 `mesh.transform` 挪位置。
+
+## 判据
+
+- 每个动词后 `bkit_query what="get"` 读回，顶点/面数变化方向符合预期（挤出必增面、删除必减面）
+- 倒角后边数约为原来 (2×segments+1) 倍
+- 填充/桥接后 `what="faces"` 能列出新面，且新面顶点数与输入边环一致
+- `bkit_see` 出一张图：无破面、无黑面（反向法线）
+- 分离后场景对象数 +1、原对象面数减少
+
+## 常见坑
+
+- **一次只做一个动词**，改完立刻读回；连续改出问题定位不到是哪一步。
+- **`bkit_edit` 直接写 data，不进 Operator 的 undo 组**：动手前确认这次改动想要，别指望 Ctrl+Z。
+- **先 `transform.apply` 再倒角**：物体 scale ≠ 1 时 bevel 宽度会被缩放放大缩小。
+- **三角化之后选不了环**：`triangulate` 只用于导出前收尾，不要当清理手段。
+- **分离后原物体少一块**：想保留原形先 `object.duplicate` 再分离副本。
+- **内插厚度是米不是比例**：想要「按面大小成比例」得自己算。
+- **山格填充必须偶数边**：奇数边会报错，先 `meshx.subdivide` 或加一条边。
+
+## 缺口与绕行
+
+| 缺什么 | 怎么绕 | 绕不了怎么办 |
+|---|---|---|
+| 断开 rip（V） | 无动词；用 `mesh.delete` 删边 + `mesh.fill` 补面近似 | 需要真正撕开拓扑时**做不了** |
+| 切刀 knife（K） | 无动词；`meshx.loop_cut` 只能切整圈 | 自由线切割**做不了**，改重建网格 |
+| 挤出的四个变体（沿法线/各个面/流形/到光标） | `mesh.extrude` 只有 offset；多面各自法线要循环调用、每次一个面 | 真正的「沿各面法线」**做不了** |
+| `meshx.subdivide` 的 cuts 上限 | 未确认；大数值前先小样试（cut=10 已知可用） | 超过上限改用 `mesh.insert` 系列或多段做 |
+
+其余原缺口（选择集、删除、填充、山格、桥接、局部顶点、融并、环切、邻接查询、面几何）**均已补**，直接用上面命令。
