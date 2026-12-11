@@ -324,8 +324,11 @@ def _transform_snap(obj: Any, props: dict) -> dict:
         raise CommandError("E_BAD_ARGS",
                            f"unknown snap axis {axis!r}; expected one of {list(SNAP_AXES)}")
     grid_size = float(props.get("grid_size", 1.0))
-    if not grid_size > 0.0:
-        raise CommandError("E_BAD_ARGS", "grid_size must be greater than zero")
+    # isfinite matters: 1e309 parses to inf, and floor(value / inf) yields NaN.
+    if not math.isfinite(grid_size) or not grid_size > 0.0:
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"grid_size must be a positive finite number, got {grid_size!r}")
     bpy.context.view_layer.update()
     before = [float(value) for value in obj.location]
     if mode == "GRID":

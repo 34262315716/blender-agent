@@ -172,11 +172,14 @@ class TransformSnapErrorTest(SnapTestCase):
             call("Mover", "transform", "snap", {"mode": "GRID", "axis": "W"})
         self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
-    def test_grid_size_must_be_positive(self):
+    def test_grid_size_must_be_positive_and_finite(self):
         self.empty("Mover")
-        with self.assertRaises(CommandError) as caught:
-            call("Mover", "transform", "snap", {"mode": "GRID", "grid_size": 0.0})
-        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+        # inf slipped through the old "not > 0" check and turned the location
+        # into NaN; nan is rejected by the float coercion before this verb.
+        for bad in (0.0, -1.0, float("inf"), float("nan")):
+            with self.assertRaises(CommandError) as caught:
+                call("Mover", "transform", "snap", {"mode": "GRID", "grid_size": bad})
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
 
 if __name__ == "__main__":

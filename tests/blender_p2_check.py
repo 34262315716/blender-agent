@@ -126,6 +126,9 @@ if axis_snap and not near(bpy.data.objects["S1"].location, (1.0, 2.6, 0.2)):
 
 expect_error("SNAP_NO_TO", lambda: call("S1", "transform", "snap", {"mode": "VERTEX"}),
              "E_BAD_ARGS")
+expect_error("SNAP_INF_GRID", lambda: call("S1", "transform", "snap",
+                                           {"mode": "GRID", "grid_size": float("inf")}),
+             "E_BAD_ARGS")
 
 print("== linked duplicate ==")
 show("LINK_CREATE", lambda: call("L1", "object", "create", {"type": "MESH", "shape": "cube"}))
