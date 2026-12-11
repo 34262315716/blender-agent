@@ -614,6 +614,49 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 
 # ----------------------------------------------------------------------- mesh
 
+# Region extrusion grows one cap for the whole selection; ALONG_NORMAL pushes
+# every face along its own Newell normal, INDIVIDUAL gives each face a private
+# cap moved by the same offset. Normals are derived from vertex coordinates
+# because the fake bmesh layer has no face.normal.
+EXTRUDE_MODES = ("REGION", "ALONG_NORMAL", "INDIVIDUAL")
+DEFAULT_NORMAL_EXTRUDE = 0.1
+
+
+def _polygon_points(mesh: Any, face: Any) -> list[tuple[float, float, float]]:
+    """Vertex coordinates of a polygon, for bmesh and the fake layer alike."""
+    verts = getattr(face, "verts", None)
+    if verts is None:  # fake bmesh faces are plain index tuples
+        mesh.verts.ensure_lookup_table()
+        return [(float(mesh.verts[int(index)][0]),
+                 float(mesh.verts[int(index)][1]),
+                 float(mesh.verts[int(index)][2])) for index in face]
+    return [(float(vert.co[0]), float(vert.co[1]), float(vert.co[2])) for vert in verts]
+
+
+def _polygon_verts(mesh: Any, face: Any) -> list[Any]:
+    """The BMVert objects of a polygon, for bmesh and the fake layer alike."""
+    verts = getattr(face, "verts", None)
+    if verts is None:
+        mesh.verts.ensure_lookup_table()
+        return [mesh.verts[int(index)] for index in face]
+    return list(verts)
+
+
+def _newell_normal(points: list[tuple[float, float, float]]) -> Vector:
+    """Newell's method: the normal of any polygon, planar or not."""
+    normal = [0.0, 0.0, 0.0]
+    count = len(points)
+    for index, current in enumerate(points):
+        following = points[(index + 1) % count]
+        normal[0] += (current[1] - following[1]) * (current[2] + following[2])
+        normal[1] += (current[2] - following[2]) * (current[0] + following[0])
+        normal[2] += (current[0] - following[0]) * (current[1] + following[1])
+    vector = Vector(normal)
+    length = vector.length
+    if length > 0.0:
+        vector = Vector([value / length for value in vector])
+    return vector
+
 
 def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if obj.type != "MESH" or obj.data is None:
@@ -630,12 +673,44 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         edge_ids = plan.index_selection(props.get("edges"), len(mesh.edges), "edges")
         faces = [mesh.faces[index] for index in face_ids] if face_ids is not None else list(mesh.faces)
         edges = [mesh.edges[index] for index in edge_ids] if edge_ids is not None else list(mesh.edges)
+        mode = None
         if verb == "extrude":
-            offset = Vector(props.get("offset", (0.0, 0.0, 0.0)))
-            grown = bmesh.ops.extrude_face_region(mesh, geom=faces)
-            moved = [item for item in grown["geom"] if isinstance(item, bmesh.types.BMVert)]
-            if offset.length > 0:
-                bmesh.ops.translate(mesh, verts=moved, vec=offset)
+            mode = str(props.get("mode", "REGION")).upper()
+            if mode not in EXTRUDE_MODES:
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    f"extrude mode must be one of {list(EXTRUDE_MODES)}, not {mode!r}")
+            raw_offset = props.get("offset")
+            offset = Vector(raw_offset if raw_offset is not None else (0.0, 0.0, 0.0))
+            if mode == "ALONG_NORMAL":
+                if not faces:
+                    raise CommandError(
+                        "E_BAD_ARGS", "extrude ALONG_NORMAL needs at least one face")
+                length = offset.length if raw_offset is not None else DEFAULT_NORMAL_EXTRUDE
+                for face in faces:
+                    normal = _newell_normal(_polygon_points(mesh, face))
+                    grown = bmesh.ops.extrude_face_region(mesh, geom=[face])
+                    created = [item for item in grown["geom"]
+                               if isinstance(item, bmesh.types.BMVert)]
+                    if created and length != 0.0:
+                        bmesh.ops.translate(mesh, verts=created, vec=normal * length)
+            elif mode == "INDIVIDUAL":
+                grown = bmesh.ops.extrude_discrete_faces(mesh, faces=faces)
+                created_verts: list[Any] = []
+                seen: set[int] = set()
+                for grown_face in grown.get("faces", ()):
+                    for vert in _polygon_verts(mesh, grown_face):
+                        if id(vert) not in seen:
+                            seen.add(id(vert))
+                            created_verts.append(vert)
+                if created_verts and offset.length > 0:
+                    bmesh.ops.translate(mesh, verts=created_verts, vec=offset)
+            else:  # REGION: one cap for the whole selection, translated as a unit
+                grown = bmesh.ops.extrude_face_region(mesh, geom=faces)
+                moved = [item for item in grown["geom"]
+                         if isinstance(item, bmesh.types.BMVert)]
+                if offset.length > 0:
+                    bmesh.ops.translate(mesh, verts=moved, vec=offset)
         elif verb == "bevel":
             bmesh.ops.bevel(
                 mesh,
@@ -661,9 +736,13 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         mesh.free()
     obj.data.update()
     after = [len(obj.data.vertices), len(obj.data.polygons)]
-    return {"before": {"verts": before[0], "faces": before[1]},
-            "after": {"verts": after[0], "faces": after[1]},
-            "selection": {"faces": len(faces), "edges": len(edges)} if face_ids or edge_ids else None}
+    result = {"before": {"verts": before[0], "faces": before[1]},
+              "after": {"verts": after[0], "faces": after[1]},
+              "selection": {"faces": len(faces), "edges": len(edges)}
+              if face_ids or edge_ids else None}
+    if mode is not None:
+        result["mode"] = mode
+    return result
 
 
 # ------------------------------------------------------------------- material
@@ -2563,7 +2642,7 @@ DOMAINS: dict[str, dict] = {
     "mesh": {
         "label": "Mesh topology edits (extrude, bevel, inset, triangulate) on all or selected elements",
         "verbs": {
-            "extrude": {"offset": Vec3, "faces": Any_},
+            "extrude": {"offset": Vec3, "faces": Any_, "mode": Str},
             "bevel": {"width": Float, "segments": Int, "edges": Any_},
             "inset": {"thickness": Float, "faces": Any_},
             "triangulate": {"faces": Any_},
