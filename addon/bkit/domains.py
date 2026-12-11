@@ -246,9 +246,127 @@ def _transform_bake(obj: Any, props: dict) -> dict:
     return result
 
 
+SNAP_MODES = ("GRID", "CURSOR", "VERTEX", "SURFACE")
+SNAP_AXES = ("ALL", "X", "Y", "Z")
+
+
+def _snap_evaluated(obj: Any) -> Any:
+    """The evaluated object when the context can provide one, else the original."""
+    getter = getattr(obj, "evaluated_get", None)
+    if not callable(getter):
+        return obj
+    try:
+        evaluated = getter(bpy.context.evaluated_depsgraph_get())
+    except Exception:  # noqa: BLE001 - headless contexts may not expose a depsgraph
+        return obj
+    return evaluated if evaluated is not None else obj
+
+
+def _snap_origin_local(obj: Any, point_world: Vector) -> list[float]:
+    """A world-space point expressed in the object's location space."""
+    parent = getattr(obj, "parent", None)
+    if parent is None:
+        return [float(point_world[index]) for index in range(3)]
+    try:
+        local = (parent.matrix_world @ obj.matrix_parent_inverse).inverted() @ point_world
+    except ValueError as exc:
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"cannot snap {obj.name!r}: its parent matrix is not invertible ({exc})") from exc
+    return [float(local[index]) for index in range(3)]
+
+
+def _snap_nearest_vertex(reference: Any, origin_world: Vector) -> Vector:
+    source = _snap_evaluated(reference)
+    vertices = getattr(getattr(source, "data", None), "vertices", None)
+    if not vertices:
+        raise CommandError("E_BAD_ARGS",
+                           f"snap mode VERTEX needs geometry; {reference.name!r} has none")
+    matrix = source.matrix_world
+    best = None
+    best_distance = None
+    for vertex in vertices:
+        point = matrix @ Vector(vertex.co)
+        distance = (point - origin_world).length
+        if best_distance is None or distance < best_distance:
+            best, best_distance = point, distance
+    return best
+
+
+def _snap_surface_point(reference: Any, origin_world: Vector) -> Vector:
+    source = _snap_evaluated(reference)
+    probe = getattr(source, "closest_point_on_mesh", None)
+    if not callable(probe):
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"snap mode SURFACE needs a mesh; {reference.name!r} has no surface")
+    matrix = source.matrix_world
+    try:
+        found = probe(matrix.inverted() @ origin_world)
+    except Exception as exc:  # noqa: BLE001 - empty meshes raise on some versions
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"snap mode SURFACE found no surface on {reference.name!r} ({exc})") from exc
+    if not found or not found[0]:
+        raise CommandError("E_BAD_ARGS",
+                           f"snap mode SURFACE found no surface on {reference.name!r}")
+    return matrix @ Vector(found[1])
+
+
+def _transform_snap(obj: Any, props: dict) -> dict:
+    """Move an object origin onto a grid point, the cursor, a vertex or a surface."""
+    mode = str(props.get("mode", "GRID")).upper()
+    axis = str(props.get("axis", "ALL")).upper()
+    if mode not in SNAP_MODES:
+        raise CommandError("E_BAD_ARGS",
+                           f"unknown snap mode {mode!r}; expected one of {list(SNAP_MODES)}")
+    if axis not in SNAP_AXES:
+        raise CommandError("E_BAD_ARGS",
+                           f"unknown snap axis {axis!r}; expected one of {list(SNAP_AXES)}")
+    grid_size = float(props.get("grid_size", 1.0))
+    if not grid_size > 0.0:
+        raise CommandError("E_BAD_ARGS", "grid_size must be greater than zero")
+    bpy.context.view_layer.update()
+    before = [float(value) for value in obj.location]
+    if mode == "GRID":
+        point = [math.floor(value / grid_size + 0.5) * grid_size for value in before]
+        reference = mode
+    elif mode == "CURSOR":
+        cursor = bpy.context.scene.cursor.location
+        point = _snap_origin_local(obj, Vector([float(cursor[i]) for i in range(3)]))
+        reference = mode
+    else:
+        name = props.get("to")
+        if not name:
+            raise CommandError("E_BAD_ARGS", f"snap mode {mode} needs a 'to' object")
+        target = bpy.data.objects.get(name)
+        if target is None:
+            raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+        origin_world = obj.matrix_world.translation.copy()
+        reference = target.name
+        if mode == "VERTEX":
+            point = _snap_origin_local(obj, _snap_nearest_vertex(target, origin_world))
+        else:
+            point = _snap_origin_local(obj, _snap_surface_point(target, origin_world))
+    after = [float(value) for value in point]
+    if axis != "ALL":
+        index = SNAP_AXES.index(axis) - 1
+        after = list(before)
+        after[index] = point[index]
+    obj.location = after
+    bpy.context.view_layer.update()
+    after = [float(value) for value in obj.location]
+    delta = [after[index] - before[index] for index in range(3)]
+    return {"snapped": [obj.name, reference], "mode": mode, "axis": axis,
+            "before": {"location": before}, "after": {"location": after},
+            "delta": delta}
+
+
 def _transform_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "apply":
         return _transform_bake(obj, props)
+    if verb == "snap":
+        return _transform_snap(obj, props)
     if verb != "set":
         raise CommandError("E_BAD_ARGS", f"unsupported transform verb {verb!r}")
     before = {key: list(getattr(obj, key)) for key in ("location", "rotation_euler", "scale")}
@@ -2636,10 +2754,11 @@ def _data_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 
 DOMAINS: dict[str, dict] = {
     "transform": {
-        "label": "Object location, rotation and scale",
+        "label": "Object location, rotation and scale (set, apply, snap)",
         "verbs": {
             "set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3},
             "apply": {"scale": Bool, "rotation": Bool, "location": Bool},
+            "snap": {"mode": Str, "to": Str, "axis": Str, "grid_size": Float},
         },
         "apply": _transform_apply,
     },
