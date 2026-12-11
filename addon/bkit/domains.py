@@ -2388,6 +2388,61 @@ def _prefs_precheck(target: str, verb: str, props: dict) -> None:
 
 # -------------------------------------------------------------------- domains
 
+# ------------------------------------------------------------------- operator
+
+
+OPS_MODULES = {
+    "object", "mesh", "edit", "view3d", "transform", "scene", "render", "file",
+    "armature", "curves", "pose", "curve", "lattice", "gpencil", "grease_pencil",
+    "paint", "sculpt", "node", "material", "texture", "uv", "image", "sequencer",
+    "clip", "import_scene", "export_scene", "wm",
+}
+
+# Operators that would tear the session down or rewrite the open file set.
+OPS_BLOCKED = {
+    "wm.quit_blender", "wm.window_close", "wm.recover_last_session",
+    "wm.read_factory_settings", "wm.read_homefile",
+}
+
+
+def _operator_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    """Call any bpy.ops operator with the target selected and active.
+
+    Typed verbs stay the normal path; this is the escape hatch for operators
+    that do not deserve one (shade smooth, subdivide, loop cut, primitives,
+    selection helpers). Context-dependent operators (anything that polls a
+    region or an interactive invoke) still fail with E_OPERATOR and say why.
+    """
+    if verb != "call":
+        raise CommandError("E_BAD_ARGS", "unsupported operator verb")
+    name = str(props.pop("name", "")).strip()
+    if not name or "." not in name:
+        raise CommandError("E_BAD_ARGS", "operator.call needs name like 'mesh.subdivide'")
+    if name in OPS_BLOCKED:
+        raise CommandError("E_FORBIDDEN", f"{name} is blocked: it tears the session down")
+    module_name, func_name = name.split(".", 1)
+    if module_name not in OPS_MODULES:
+        raise CommandError("E_BAD_ARGS", f"unsupported operator module {module_name!r}")
+    module = getattr(bpy.ops, module_name, None)
+    if module is None or not hasattr(module, func_name):
+        raise CommandError("E_NOT_FOUND", f"no operator {name!r}")
+    kwargs = props.pop("args", None)
+    if kwargs is not None:
+        if not isinstance(kwargs, dict):
+            raise CommandError("E_BAD_ARGS", "args must be an object")
+        props = {**kwargs, **props}
+    prepared = None
+    if obj is not None:
+        prepared = obj.name
+        bpy.context.view_layer.objects.active = obj
+        obj.select_set(True)
+    try:
+        result = getattr(module, func_name)(**props)
+    except RuntimeError as exc:
+        raise CommandError("E_OPERATOR", f"{name} failed: {exc}") from exc
+    return {"operator": name, "result": list(result), "target": prepared}
+
+
 DOMAINS: dict[str, dict] = {
     "transform": {
         "label": "Object location, rotation and scale",
@@ -2649,6 +2704,14 @@ DOMAINS: dict[str, dict] = {
         "target_kind": "text",
         "no_target_verbs": ("list",),
         "apply": _text_apply,
+    },
+    "operator": {
+        "label": "Any bpy.ops operator, with the target selected and active "
+                 "(shade smooth, subdivide, loop cut, primitives, selection)",
+        "verbs": {
+            "call": {"name": Str, "*": Any_},
+        },
+        "apply": _operator_apply,
     },
 }
 

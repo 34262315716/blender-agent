@@ -528,6 +528,51 @@ def _shade(obj: Any, props: dict) -> dict:
     return {"object": obj.name, "smooth": smooth, "faces": len(obj.data.polygons)}
 
 
+def _loop_cut(obj: Any, props: dict) -> dict:
+    """Insert one ring of edges along an axis, like Blender's loop cut.
+
+    The ring sits at `at` (0..1) of the object's local extent on `axis`.
+    Nothing moves: a follow-up mesh.transform can slide that ring in or out.
+    """
+    axis = str(props.get("axis", "Z")).upper()
+    if axis not in ("X", "Y", "Z"):
+        raise CommandError("E_BAD_ARGS", f"axis must be X, Y or Z, not {axis!r}")
+    at = props.get("at", 0.5)
+    if not isinstance(at, (int, float)) or not (0.0 <= float(at) <= 1.0):
+        raise CommandError("E_BAD_ARGS", "at must be a number between 0 and 1")
+    index = {"X": 0, "Y": 1, "Z": 2}[axis]
+    mesh = bmesh.new()
+    try:
+        mesh.from_mesh(obj.data)
+        coords = [float(vertex.co[index]) for vertex in mesh.verts]
+        if not coords:
+            raise CommandError("E_BAD_ARGS", "object has no vertices")
+        low, high = min(coords), max(coords)
+        if high - low < 1e-9:
+            raise CommandError("E_BAD_ARGS", f"object has no extent along {axis}")
+        position = low + (high - low) * float(at)
+        plane_co = [0.0, 0.0, 0.0]
+        plane_no = [0.0, 0.0, 0.0]
+        plane_co[index] = position
+        plane_no[index] = 1.0
+        before = [len(mesh.verts), len(mesh.edges), len(mesh.faces)]
+        bmesh.ops.bisect_plane(
+            mesh,
+            geom=list(mesh.verts) + list(mesh.edges) + list(mesh.faces),
+            plane_co=plane_co,
+            plane_no=plane_no,
+            clear_inner=False,
+            clear_outer=False,
+        )
+        after = [len(mesh.verts), len(mesh.edges), len(mesh.faces)]
+        mesh.to_mesh(obj.data)
+    finally:
+        mesh.free()
+    obj.data.update()
+    return {"object": obj.name, "axis": axis, "at": float(at),
+            "position": position, "before": before, "after": after}
+
+
 def _set_origin(obj: Any, props: dict) -> dict:
     kind = str(props.get("type", "GEOMETRY")).upper()
     if kind not in ("GEOMETRY", "CURSOR", "ORIGIN"):
@@ -574,6 +619,8 @@ def _meshx_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return _recalc_normals(obj, props)
     if verb == "shade":
         return _shade(obj, props)
+    if verb == "loop_cut":
+        return _loop_cut(obj, props)
     if verb == "set_origin":
         return _set_origin(obj, props)
     if verb == "separate":
@@ -592,6 +639,7 @@ DOMAINS: dict[str, dict] = {
             "merge_by_distance": {"distance": Float},
             "recalc_normals": {"flip": Bool},
             "shade": {"smooth": Bool},
+            "loop_cut": {"axis": Str, "at": Float},
             "set_origin": {"type": Str},
             "join": {"objects": Any_, "name": Str},
             "separate": {"type": Str, "faces": Any_},
