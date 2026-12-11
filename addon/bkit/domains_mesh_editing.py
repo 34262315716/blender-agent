@@ -917,6 +917,9 @@ def _spin_center(value: Any) -> tuple[float, float, float]:
     return _spin_vec3(value, "center")
 
 
+MAX_SPIN_STEPS = 256
+
+
 def _spin_steps(value: Any) -> int:
     if value is None:
         return 6
@@ -924,6 +927,11 @@ def _spin_steps(value: Any) -> int:
         raise CommandError("E_BAD_ARGS", "spin steps must be an integer >= 1")
     if value < 1:
         raise CommandError("E_BAD_ARGS", f"spin steps must be >= 1, got {value}")
+    if value > MAX_SPIN_STEPS:
+        # Every step copies the profile; unbounded steps would stall the main
+        # thread on a big selection.
+        raise CommandError("E_BAD_ARGS",
+                           f"spin steps must be <= {MAX_SPIN_STEPS}, got {value}")
     return value
 
 

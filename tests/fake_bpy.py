@@ -607,7 +607,12 @@ class _BmeshOps:
     def spin(mesh, geom=None, cent=(0.0, 0.0, 0.0), axis=(0.0, 0.0, 1.0),
              dvec=(0.0, 0.0, 0.0), angle=0.0, steps=1, use_merge=False,
              use_duplicate=False, **kwargs):
-        """Sweep the picked faces: one rotated copy per step around the axis."""
+        """Sweep the picked faces: one rotated copy per step around the axis.
+
+        Copies faces only; real bmesh.ops.spin also bridges consecutive steps
+        with side walls, so real face counts run higher. Assert rotation and
+        vertex positions here, not face totals.
+        """
         targets = [tuple(int(item) for item in face) for face in (geom or [])]
         targets = [face for face in targets if len(face) >= 3]
         count = int(steps)
@@ -1358,6 +1363,8 @@ class FakeObject:
         self.empty_display_type = "PLAIN_AXES"
         self.empty_display_size = 1.0
         self.empty_image_offset = [0.0, 0.0]
+        self.use_empty_image_alpha = False
+        self.show_in_front = False
         self.color = [1.0, 1.0, 1.0, 1.0]
         self._matrix_world = None
 
