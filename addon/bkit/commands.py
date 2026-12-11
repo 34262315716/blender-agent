@@ -23,7 +23,19 @@ def _object(name: str) -> Any:
 
 
 def cmd_ping(args: dict) -> dict:
-    return {"pong": True, "version": VERSION, "blender": bpy.app.version_string}
+    import os
+
+    try:
+        blend = bpy.data.filepath
+    except Exception:  # noqa: BLE001 - startup teardown
+        blend = ""
+    return {
+        "pong": True,
+        "version": VERSION,
+        "blender": bpy.app.version_string,
+        "pid": os.getpid(),
+        "file": blend,
+    }
 
 
 def cmd_scene_list(args: dict) -> dict:

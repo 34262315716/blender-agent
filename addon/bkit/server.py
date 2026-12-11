@@ -6,6 +6,7 @@ executor and answered by their future. The server never touches bpy.
 
 from __future__ import annotations
 
+import os
 import socket
 import threading
 from concurrent.futures import TimeoutError as FutureTimeout
@@ -43,7 +44,15 @@ class Server:
         if self._running.is_set():
             return
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Windows SO_REUSEADDR lets a second process bind a port already in
+        # LISTEN, so two Blender windows silently share one bridge and clients
+        # land on a random instance. SO_EXCLUSIVEADDRUSE makes the second bind
+        # fail so the offset loop walks to the next free port instead.
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if os.name == "nt" and exclusive is not None:
+            sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         last_error: OSError | None = None
         for offset in range(10):
             try:
