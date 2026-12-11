@@ -2443,6 +2443,85 @@ def _operator_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     return {"operator": name, "result": list(result), "target": prepared}
 
 
+# ----------------------------------------------------------------------- data
+
+
+def _data_props(obj: Any) -> dict:
+    return {key: obj[key] for key in obj.keys() if key != "_RNA_UI"}
+
+
+def _data_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    """Datablock-level edits that are not geometry: custom properties on the
+    object, vertex groups and shape keys."""
+    if verb == "props_list":
+        return {"object": obj.name, "props": _data_props(obj)}
+    if verb == "props_set":
+        key = props["key"]
+        obj[key] = props["value"]
+        return {"object": obj.name, "key": key, "value": props["value"]}
+    if verb == "props_remove":
+        key = props["key"]
+        existed = key in obj.keys()
+        try:
+            del obj[key]
+        except KeyError:
+            pass
+        return {"object": obj.name, "removed": key, "existed": existed}
+    if verb == "vgroup_list":
+        return {"object": obj.name,
+                "groups": [{"name": g.name, "index": g.index} for g in obj.vertex_groups]}
+    if verb == "vgroup_add":
+        name = str(props["name"])
+        if obj.vertex_groups.get(name) is not None:
+            raise CommandError("E_CONFLICT", f"vertex group {name!r} already exists")
+        group = obj.vertex_groups.new(name=name)
+        return {"object": obj.name, "group": group.name, "index": group.index}
+    if verb == "vgroup_assign":
+        name = str(props["name"])
+        group = obj.vertex_groups.get(name)
+        if group is None:
+            raise CommandError("E_NOT_FOUND", f"no vertex group {name!r}")
+        mesh = getattr(obj, "data", None)
+        total = len(getattr(mesh, "vertices", []) or [])
+        verts = props.get("verts")
+        if verts is None:
+            indices = list(range(total))
+        else:
+            if not isinstance(verts, (list, tuple)):
+                raise CommandError("E_BAD_ARGS", "verts must be an index list")
+            indices = [int(index) for index in verts]
+        weight = float(props.get("weight", 1.0))
+        group.add(indices, weight, "REPLACE")
+        return {"object": obj.name, "group": group.name,
+                "verts": len(indices), "weight": weight}
+    if verb == "vgroup_remove":
+        name = str(props["name"])
+        group = obj.vertex_groups.get(name)
+        if group is None:
+            raise CommandError("E_NOT_FOUND", f"no vertex group {name!r}")
+        obj.vertex_groups.remove(group)
+        return {"object": obj.name, "removed": name}
+    keys = getattr(getattr(obj, "data", None), "shape_keys", None)
+    if verb == "shapekey_list":
+        rows = [] if keys is None else [{"name": k.name, "value": k.value} for k in keys.key_blocks]
+        return {"object": obj.name, "keys": rows}
+    if verb == "shapekey_add":
+        if keys is None:
+            obj.shape_key_add(name="Basis", from_mix=False)
+            keys = obj.data.shape_keys
+        if keys.key_blocks.get(str(props["name"])) is not None:
+            raise CommandError("E_CONFLICT", f"shape key {props['name']!r} already exists")
+        block = obj.shape_key_add(name=str(props["name"]), from_mix=False)
+        return {"object": obj.name, "key": block.name, "index": block.index}
+    if verb == "shapekey_set":
+        block = None if keys is None else keys.key_blocks.get(str(props["name"]))
+        if block is None:
+            raise CommandError("E_NOT_FOUND", f"no shape key {props['name']!r}")
+        block.value = float(props["value"])
+        return {"object": obj.name, "key": block.name, "value": block.value}
+    raise CommandError("E_BAD_ARGS", f"unsupported data verb {verb!r}")
+
+
 DOMAINS: dict[str, dict] = {
     "transform": {
         "label": "Object location, rotation and scale",
@@ -2713,6 +2792,22 @@ DOMAINS: dict[str, dict] = {
         },
         "apply": _operator_apply,
     },
+    "data": {
+        "label": "Datablock-level edits: custom properties, vertex groups, shape keys",
+        "verbs": {
+            "props_list": {},
+            "props_set": {"key": Str, "value": Any_},
+            "props_remove": {"key": Str},
+            "vgroup_list": {},
+            "vgroup_add": {"name": Str},
+            "vgroup_assign": {"name": Str, "verts": Any_, "weight": Float},
+            "vgroup_remove": {"name": Str},
+            "shapekey_list": {},
+            "shapekey_add": {"name": Str},
+            "shapekey_set": {"name": Str, "value": Float},
+        },
+        "apply": _data_apply,
+    },
 }
 
 
@@ -2742,7 +2837,8 @@ def catalog(domain: str = "", verb: str = "") -> dict:
     return {"domain": domain, "verb": verb, "props": schema, **extras}
 
 
-def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dict]:
+def validate(target: str, domain: str, verb: str, props: dict,
+             allow_missing: bool = False) -> tuple[Any, dict]:
     data = DOMAINS.get(domain)
     if data is None:
         raise CommandError("E_BAD_ARGS", f"unknown domain {domain!r}")
@@ -2763,7 +2859,9 @@ def validate(target: str, domain: str, verb: str, props: dict) -> tuple[Any, dic
         kind = schema.get(key, Any_)
         checked[key] = _coerce(value, kind, key)
     if target_kind == "object":
-        obj = None if optional else _object(target)
+        # allow_missing lets a dry run validate a step whose target an earlier
+        # step in the same batch is about to create.
+        obj = None if optional else (bpy.data.objects.get(target) if allow_missing else _object(target))
     else:
         obj = None
     precheck = data.get("precheck")

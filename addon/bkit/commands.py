@@ -200,15 +200,21 @@ def cmd_txn(args: dict) -> dict:
     if not isinstance(dry_run, bool):
         raise CommandError("E_BAD_ARGS", "dry_run must be a boolean")
     if dry_run:
+        pending: set[str] = set()
         for index, step in enumerate(steps):
             if not isinstance(step, dict):
                 raise CommandError("E_BAD_ARGS", f"step {index} must be an object")
+            domain = step.get("domain", "")
+            verb = step.get("verb", "")
+            target = step.get("target", "")
             try:
-                domains.validate(step.get("target", ""), step.get("domain", ""),
-                                 step.get("verb", ""), step.get("props") or {})
+                domains.validate(target, domain, verb, step.get("props") or {},
+                                 allow_missing=target in pending)
             except CommandError as exc:
                 raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
-        return {"dry_run": True, "steps": len(steps)}
+            if domain == "object" and verb == "create":
+                pending.add(target)
+        return {"dry_run": True, "steps": len(steps), "creates": len(pending)}
     result = bpy.ops.bkit.txn_apply(steps_json=json.dumps(steps))
     if "FINISHED" not in result:
         raise CommandError("E_TXN", txn.LAST_ERROR or "transaction cancelled")
