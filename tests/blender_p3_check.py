@@ -206,5 +206,41 @@ expect_error("FALLOFF_BAD_TYPE",
                            "falloff_type": "SHARP", "matrix": lift}),
              "E_BAD_ARGS")
 
+print("== object.set_display ==")
+show("DISP_CREATE", lambda: call("Pivot", "object", "create", {"type": "EMPTY"}))
+displayed = show("DISP_SPHERE", lambda: call("Pivot", "object", "set_display",
+                                             {"empty_display_type": "SPHERE",
+                                              "empty_display_size": 2.0}))
+if displayed is not None:
+    pivot = bpy.data.objects["Pivot"]
+    check("DISP_SPHERE_STATE",
+          pivot.empty_display_type == "SPHERE"
+          and abs(float(pivot.empty_display_size) - 2.0) < 1e-6,
+          (pivot.empty_display_type, float(pivot.empty_display_size)))
+
+expect_error("DISP_BAD_TYPE",
+             lambda: call("Pivot", "object", "set_display",
+                          {"empty_display_type": "BLOB"}),
+             "E_BAD_ARGS")
+
+print("== scene random colours ==")
+show("RAND_CREATE_A", lambda: call("RandA", "object", "create", {"type": "MESH"}))
+show("RAND_CREATE_B", lambda: call("RandB", "object", "create", {"type": "MESH"}))
+random_on = show("RAND_ON", lambda: call("", "scene", "set", {"random_colors": True}))
+if random_on is not None:
+    colours = [tuple(round(float(value), 6) for value in bpy.data.objects[name].color)
+               for name in ("RandA", "RandB")]
+    check("RAND_COUNT", random_on["objects"] >= 2, random_on["objects"])
+    check("RAND_COLOR_TYPE",
+          bpy.context.scene.display.shading.color_type == "OBJECT",
+          bpy.context.scene.display.shading.color_type)
+    check("RAND_DISTINCT", colours[0] != colours[1], colours)
+
+random_off = show("RAND_OFF", lambda: call("", "scene", "set", {"random_colors": False}))
+if random_off is not None:
+    check("RAND_OFF_TYPE",
+          bpy.context.scene.display.shading.color_type == "MATERIAL",
+          bpy.context.scene.display.shading.color_type)
+
 print("FAILED", FAILED)
-print("P3_MESH_DONE")
+print("P3_CHECK_DONE" if FAILED == 0 else "P3_CHECK_FAILED")
