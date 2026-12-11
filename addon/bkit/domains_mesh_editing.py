@@ -45,6 +45,7 @@ VERBS: dict[str, dict] = {
     "transform": {"verts": Any_, "matrix": Any_},
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
     "set_skin_vertex": {"verts": Any_, "radius": Any_},
+    "rip": {"edges": Any_, "verts": Any_},
 }
 
 SELECT_MODES = ("SET", "ADD", "SUB", "ALL", "NONE", "INVERT")
@@ -831,6 +832,36 @@ def _set_skin_vertex(obj: Any, props: dict) -> dict:
             "total_verts": len(mesh.vertices)}
 
 
+# ------------------------------------------------------------------------ rip
+
+
+def _rip(obj: Any, props: dict) -> dict:
+    """Rip: split along the selected edges so each side owns its seam vertices."""
+    mesh = _mesh(obj)
+    before = _counts(mesh)
+    with _bmesh(obj) as bm:
+        edge_value = props.get("edges")
+        vert_value = props.get("verts")
+        if edge_value is None and vert_value is None:
+            raise CommandError("E_BAD_ARGS", "rip needs edges or verts (a rip selection)")
+        picked: set[int] = set()
+        if edge_value is not None:
+            picked.update(_indices(edge_value, len(bm.edges), "edges", allow_empty=True))
+        if vert_value is not None:
+            vert_ids = set(_indices(vert_value, len(bm.verts), "verts"))
+            for index, edge in enumerate(bm.edges):
+                first, second = _edge_verts(bm, edge)
+                if first in vert_ids or second in vert_ids:
+                    picked.add(index)
+        if not picked:
+            raise CommandError("E_BAD_ARGS", "rip selection resolved to no edges")
+        bm.edges.ensure_lookup_table()
+        edges = [bm.edges[index] for index in sorted(picked)]
+        bmesh.ops.split_edges(bm, edges=edges)
+    return {"object": _mesh_name(obj), "edges": len(edges),
+            "before": before, "after": _counts(obj.data)}
+
+
 _HANDLERS = {
     "select": _select,
     "delete": _delete,
@@ -840,6 +871,7 @@ _HANDLERS = {
     "transform": _transform,
     "merge": _merge,
     "set_skin_vertex": _set_skin_vertex,
+    "rip": _rip,
 }
 
 
@@ -848,9 +880,9 @@ def install(entry: dict) -> dict:
     if entry.get("_mesh_editing"):
         return entry
     entry["verbs"].update(VERBS)
-    entry["label"] = ("Mesh topology edits: extrude/bevel/inset/triangulate, "
-                      "selection sets, delete, fill/grid_fill/bridge, local "
-                      "transform, merge")
+    entry["label"] = ("Mesh topology edits: extrude (region/normal/individual), "
+                      "bevel/inset/triangulate, selection sets, delete, rip, "
+                      "fill/grid_fill/bridge, local transform, merge")
     fallback = entry["apply"]
 
     def apply(target: str, obj: Any, verb: str, props: dict) -> dict:
