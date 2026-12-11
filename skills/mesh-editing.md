@@ -1,6 +1,6 @@
 ---
 name: mesh-editing
-description: 改网格拓扑：选择/删除/填充/山格填充/桥接/挤出/内插/倒角/环切/融并/局部顶点变换，全部有原生动词；匹配「挤出」「内插」「倒角」「环切」「挖洞」「封口」「桥接」「删面」「合并点」「选一圈」；改拓扑不可逆，能用修改器先用修改器
+description: 改网格拓扑：选择/删除/填充/山格填充/桥接/挤出（区域/沿法线/各自）/内插/倒角/环切/融并/断开撕裂/局部顶点变换，全部有原生动词；匹配「挤出」「内插」「倒角」「环切」「挖洞」「封口」「桥接」「删面」「合并点」「选一圈」「撕开」「断开」；改拓扑不可逆，能用修改器先用修改器
 tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 ---
 
@@ -42,11 +42,14 @@ bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # �
 
 `mode` 的取值（SET/ADD/SUB/TOGGLE/NONE 之类）以 catalog 为准；除 select 外，多数动词仍支持直接传 `faces`/`edges` 索引，**直接传索引更省一步**。
 
-### 3. 十个操作：全部有动词
+### 3. 常用操作：全部有动词
 
 | 操作 | bkit 调用 | 关键参数 |
 |---|---|---|
-| 挤出 | `mesh.extrude {offset:[0,0,0.3], faces:[...]}` | offset 米；faces 可省（全选） |
+| 挤出（区域） | `mesh.extrude {offset:[0,0,0.3], faces:[...]}` | REGION：一坨；offset 米；faces 可省（全选） |
+| 挤出（沿法线） | `mesh.extrude {mode:"ALONG_NORMAL", offset:[0,0,0.3], faces:[...]}` | 每个面沿自己法线推，offset 只取长度（可省=0.1） |
+| 挤出（各自独立） | `mesh.extrude {mode:"INDIVIDUAL", offset:[...], faces:[...]}` | 每个面自己一团，不共享边 |
+| 断开撕开 | `mesh.rip {verts:[...]}` 或 `{edges:[...]}` | 优先给 verts（自动取相邻边）；**单条边真机 no-op**，要连续边缝 |
 | 内插 | `mesh.inset {thickness:0.05, faces:[...]}` | thickness 米 |
 | 倒角 | `mesh.bevel {width:0.02, segments:2, edges:[...]}` | width 米 / segments 1–6 |
 | 环切 | `meshx.loop_cut {at:1, axis:"X"}` | at=第几段、axis=X/Y/Z |
@@ -123,9 +126,9 @@ bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[.
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 断开 rip（V） | 无动词；用 `mesh.delete` 删边 + `mesh.fill` 补面近似 | 需要真正撕开拓扑时**做不了** |
 | 切刀 knife（K） | 无动词；`meshx.loop_cut` 只能切整圈 | 自由线切割**做不了**，改重建网格 |
-| 挤出的四个变体（沿法线/各个面/流形/到光标） | `mesh.extrude` 只有 offset；多面各自法线要循环调用、每次一个面 | 真正的「沿各面法线」**做不了** |
+| 挤出到光标（Extrude to Cursor） | `scene.cursor` 设光标 + `mesh.extrude` 算向量偏移 | 交互式拖拽**做不了**，但坐标能算 |
+| 流形挤出（Extrude Manifold） | `mode` 只支持 REGION / ALONG_NORMAL / INDIVIDUAL | 需要自动合并相交面时**做不了**，用布尔近似 |
 | `meshx.subdivide` 的 cuts 上限 | 未确认；大数值前先小样试（cut=10 已知可用） | 超过上限改用 `mesh.insert` 系列或多段做 |
 
 其余原缺口（选择集、删除、填充、山格、桥接、局部顶点、融并、环切、邻接查询、面几何）**均已补**，直接用上面命令。

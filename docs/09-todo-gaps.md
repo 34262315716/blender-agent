@@ -10,33 +10,18 @@
 
 选择集 `mesh.select`、删除 `mesh.delete`、填充 `mesh.fill`、山格填充 `mesh.grid_fill`、桥接 `mesh.bridge`、局部顶点变换 `mesh.transform`、融并 `mesh.merge`、环切 `meshx.loop_cut`、拓扑邻接查询（query: neighbors / loops / connected / path）、面几何属性（query: geometry）、应用修改器 `modifier.apply`、应用缩放 `transform.apply`、父子级 `object.parent` / `parent_clear`、晶格域 `lattice`、曲线倒角四参数 `curve.bevel`、NURBS 权重、SIMPLE_DEFORM / SKIN 白名单、纹理引用（DISPLACE.texture）。
 
+**P1 四项（2026-12-11）**：挤出变体 `mesh.extrude mode`（REGION / ALONG_NORMAL / INDIVIDUAL）、断开 `mesh.rip`、对象可见性 `object.set_visible`、3D 光标 `scene.cursor`。
+
 ---
 
-## P1 · 高频缺失
+## P1 · 高频缺失（2026-12-11 已清空）
 
-### 1. 挤出变体（沿法线 / 各自挤出 / 流形）
-- **现状**：`mesh.extrude` 只接 `{faces, offset}`，是「沿指定向量平移挤出」一种。
-- **影响**：做角色（鼻子、耳朵、手指）和硬表面（散热片、齿）时，「沿法线挤出」和「各个面独立挤出」是最常用两种；只能用 offset 替代，形状会歪。教程 2.2 专门讲了这四个变体。
-- **修法**：`mesh.extrude` 加 `mode: "REGION" | "ALONG_NORMAL" | "INDIVIDUAL" | "MANIFOLD"`；ALONG_NORMAL 时 offset 作为长度标量。
-- **验收**：同一组面，REGION 挤出得到一个连通坨，INDIVIDUAL 得到每个面各自一团，ALONG_NORMAL 沿各自法线。
+四项全部落地并有单测 + 真机冒烟。真机实测备忘（下次改这块先看）：
 
-### 2. 断开 rip（V）
-- **现状**：无动词。
-- **影响**：把一条边拆成两半、留出缝（做开口、撕边、布料褶皱起手）。
-- **修法**：`mesh.rip(verts=[...])`，bmesh 层用 `bmesh.ops.split_edges`。
-- **验收**：一个立方体的竖边 rip 后，顶点数 +1（或边数变化），两侧分离且都能单独选中。
-
-### 3. 对象可见性 / 可选性
-- **现状**：`object` 域只有 create / rename / delete / duplicate / parent / parent_clear，没有 hide_viewport / hide_render / hide_select。
-- **影响**：布尔刀具、参考模型、临时辅助物体都藏不住；视口里越堆越乱。教程 2.7/2.8 都用到。
-- **修法**：`object.set_visible(target, viewport=bool, render=bool, selectable=bool)`，分别写 `hide_viewport` / `hide_render` / `hide_select`。
-- **验收**：设 viewport=false 后 query 里能读到状态，渲染仍可见。
-
-### 4. 3D 光标
-- **现状**：无 `scene.cursor`。`meshx.set_origin type="CURSOR"` 因此永远落在原点。
-- **影响**：绕轴复制、按光标对齐、把原点设到某个位置——教程 2.4/2.5 反复用。
-- **修法**：`scene.cursor(location=[x,y,z], rotation=[...])`，写 `scene.cursor.location`。
-- **验收**：设光标到 (2,0,0) 后 `set_origin type="CURSOR"` 的原点确实在 (2,0,0)。
+- **`mesh.extrude mode`**：REGION 一次挤出多面共用一个 cap；ALONG_NORMAL 逐面用 Newell 法线算出的方向推长度（offset 取 length，缺省 0.1）；INDIVIDUAL 走 `bmesh.ops.extrude_discrete_faces` 再整体平移。真机对照：两面 REGION → 14 顶点，INDIVIDUAL → 16 顶点。
+- **`mesh.rip`**：`bmesh.ops.split_edges` 需要一条**连续边缝**才分出两侧；**单条边在真机是 no-op**（源码按「未标记边」给顶点周围面分组，单边分不出两组）。按 `verts` 给会取该顶点的全部相邻边，是更稳的主路径。返回 before/after 计数，顶点数没变就是没撕开。
+- **`object.set_visible`**：`viewport` / `render` / `selectable` 写 `hide_*`，EMPTY 也可隐藏，至少给一个标志。
+- **`scene.cursor`**：`location` + `rotation`（欧拉），`set_origin type="CURSOR"` 已实测原点精确落在光标处。
 
 ---
 
@@ -105,8 +90,8 @@
 
 | 批 | 内容 | 理由 |
 |---|---|---|
-| 第一批 | 挤出变体、对象可见性、3D 光标、rip | 都是「每做一个模型都会碰到」的 |
-| 第二批 | 吸附、旋绕、关联复制、参考图 | 工作流级，缺了会系统性错位 |
+| 第一批 | ~~挤出变体、对象可见性、3D 光标、rip~~（**已完成 2026-12-11**） | 都是「每做一个模型都会碰到」的 |
+| 第二批（下一批） | 吸附、旋绕、关联复制、参考图 | 工作流级，缺了会系统性错位 |
 | 第三批 | 衰减编辑、LoopTools 圆环 | 造型辅助 |
 | 不做 | 交互式 knife | AI 用不上，bisect 已覆盖效果 |
 

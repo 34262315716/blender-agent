@@ -64,14 +64,14 @@
 | --- | --- | --- |
 | `transform` | `set` | `location` / `rotation_euler` / `scale`（vec3） |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
-| `object` | `create` / `rename` / `delete` / `duplicate` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` |
-| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` | `offset`(vec3) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) |
+| `object` | `create` / `rename` / `delete` / `duplicate` / `set_visible` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `viewport` / `render` / `selectable`（后三个可选，至少给一个） |
+| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) |
 | `material` | `create` / `assign` / `clear` / `remove` | `color`(vec3) / `metallic` / `roughness` / `alpha` / `name` |
 | `constraint` | `add` / `set` / `remove` | `type` / `name` / `*` |
 | `light` | `create` / `set` / `remove` | `type`(SUN/POINT/SPOT/AREA) / `energy` / `color` / `location` |
 | `camera` | `create` / `set` / `remove` | `lens` / `location` / `rotation` / `active` |
 | `world` | `create` / `set` / `activate` / `remove` | `color` / `strength` |
-| `scene` | `set` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `activate` / `force` |
+| `scene` | `set` / `cursor` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `location`+`rotation`（游标，至少给一个） / `activate` / `force` |
 | `node` | `add` / `link` / `set` / `remove` / `list` | `type` / `name` / `from_node` / `from_socket` / `to_node` / `to_socket`（可加 `*_node_type` 按类型定位，中文界面用得上） |
 | `animation` | `keyframe` / `list` / `delete` / `clear` | `data_path` / `frame` / `value`（5.3 的 layered action 已适配） |
 | `io` | `export` / `import` | `format`(obj/fbx/gltf/stl) / `path` / `axis_forward` / `axis_up` / `apply_rotation` |
@@ -283,6 +283,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.bridge` | edges_a / edges_b / segments | 桥接两圈边；segments>0 时两圈顶点数必须相等 |
 | `mesh.transform` | verts / matrix | 只对指定顶点应用 4×4 矩阵，不动物体变换 |
 | `mesh.merge` | verts / mode / distance | mode: CENTER / CURSOR / COLLAPSE / DISTANCE |
+| `mesh.rip` | edges / verts | 断开（撕开）沿边剪缝。**真机行为**：`bmesh.ops.split_edges` 需要一条连续的边缝（≥2 条相邻边）才分出两侧；单条边在真机是 no-op。按 `verts` 给会取该顶点的全部相邻边，是更可靠的主路径。返回 before/after 计数，顶点数没变就是没撕开 |
 | `meshx.loop_cut` | at / axis | 环切 |
 
 查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。
@@ -301,7 +302,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ### 规模
 
-41 个域；499 个单元测试（起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
+41 个域；531 个单元测试（本轮 P1 前 499，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
 
 ### 技能层
 
