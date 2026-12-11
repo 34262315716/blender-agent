@@ -6,6 +6,7 @@ declares its property types so a caller cannot silently pass a typo.
 
 from __future__ import annotations
 
+import math
 import os
 from typing import Any
 
@@ -609,6 +610,21 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return _object_parent(obj, props)
     if verb == "parent_clear":
         return _object_parent_clear(obj, props)
+    if verb == "set_visible":
+        # Visibility flags are stored inverted (hide_*); the caller speaks in
+        # viewport/render/selectable and the reply echoes the stored flags.
+        flags = {"viewport": "hide_viewport", "render": "hide_render",
+                 "selectable": "hide_select"}
+        if not any(key in props for key in flags):
+            raise CommandError("E_BAD_ARGS",
+                               "set_visible needs viewport, render and/or selectable")
+        for key, attr in flags.items():
+            if key in props:
+                setattr(obj, attr, not props[key])
+        return {"object": obj.name,
+                "hide_viewport": bool(obj.hide_viewport),
+                "hide_render": bool(obj.hide_render),
+                "hide_select": bool(obj.hide_select)}
     raise CommandError("E_BAD_ARGS", f"unsupported object verb {verb!r}")
 
 
@@ -1529,6 +1545,23 @@ def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     scene = bpy.data.scenes.get(target) if target else bpy.context.scene
     if scene is None:
         raise CommandError("E_NOT_FOUND", f"no scene named {target!r}")
+    if verb == "cursor":
+        given = [key for key in ("location", "rotation") if key in props]
+        if not given:
+            raise CommandError("E_BAD_ARGS", "cursor needs location and/or rotation")
+        for key in given:
+            # _vec3 already guarantees three floats; NaN/inf are still not a
+            # cursor position a later verb could use, so reject them here.
+            if not all(math.isfinite(value) for value in props[key]):
+                raise CommandError("E_BAD_ARGS",
+                                   f"cursor {key} must be three finite numbers")
+        if "location" in props:
+            scene.cursor.location = props["location"]
+        if "rotation" in props:
+            scene.cursor.rotation_euler = props["rotation"]
+        return {"scene": scene.name,
+                "location": [float(value) for value in scene.cursor.location],
+                "rotation": [float(value) for value in scene.cursor.rotation_euler]}
     if verb == "set":
         before = {
             "engine": scene.render.engine,
@@ -2634,6 +2667,7 @@ DOMAINS: dict[str, dict] = {
             "parent": {"parent": Str, "parent_type": Str, "keep_transform": Bool,
                        "parent_bone": Str, "parent_vertices": Any_},
             "parent_clear": {"keep_transform": Bool},
+            "set_visible": {"viewport": Bool, "render": Bool, "selectable": Bool},
         },
         "no_target_verbs": ("create",),
         "precheck": _object_precheck,
@@ -2742,12 +2776,13 @@ DOMAINS: dict[str, dict] = {
         "label": "Scenes (render settings, create, list, delete)",
         "verbs": {
             "set": SCENE_RENDER_PROPS,
+            "cursor": {"location": Vec3, "rotation": Vec3},
             "create": {"activate": Bool},
             "list": {},
             "delete": {"force": Bool},
         },
         "target_kind": "scene",
-        "no_target_verbs": ("set", "create", "list"),
+        "no_target_verbs": ("set", "create", "list", "cursor"),
         "apply": _scene_apply,
     },
     "collection": {
