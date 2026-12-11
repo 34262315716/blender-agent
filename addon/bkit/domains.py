@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import random
 from typing import Any
 
 import bmesh
@@ -693,6 +694,33 @@ def _empty_image_props(props: dict) -> dict:
     return {"size": size, "opacity": opacity, "depth": depth}
 
 
+EMPTY_DISPLAY_TYPES = ("PLAIN_AXES", "ARROWS", "SINGLE_ARROW", "CIRCLE",
+                       "CUBE", "SPHERE", "CONE", "IMAGE")
+
+
+def _empty_display_props(props: dict) -> dict:
+    """Validate the props of set_display (precheck and apply share this)."""
+    settings: dict = {}
+    if "empty_display_type" in props:
+        kind = str(props["empty_display_type"]).upper()
+        if kind not in EMPTY_DISPLAY_TYPES:
+            raise CommandError(
+                "E_BAD_ARGS",
+                "empty_display_type must be one of "
+                f"{', '.join(EMPTY_DISPLAY_TYPES)}, not {kind!r}")
+        settings["empty_display_type"] = kind
+    if "empty_display_size" in props:
+        size = float(props["empty_display_size"])
+        if not math.isfinite(size) or size <= 0.0:
+            raise CommandError("E_BAD_ARGS",
+                               "empty_display_size must be greater than 0")
+        settings["empty_display_size"] = size
+    if not settings:
+        raise CommandError("E_BAD_ARGS",
+                           "set_display needs empty_display_type and/or empty_display_size")
+    return settings
+
+
 def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "create":
         if bpy.data.objects.get(target) is not None:
@@ -805,6 +833,16 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 "hide_viewport": bool(obj.hide_viewport),
                 "hide_render": bool(obj.hide_render),
                 "hide_select": bool(obj.hide_select)}
+    if verb == "set_display":
+        # empty_display_type exists on every object, but only an EMPTY draws
+        # with it; the reply echoes type so the caller can tell what it hit.
+        settings = _empty_display_props(props)
+        for key, value in settings.items():
+            setattr(obj, key, value)
+        return {"object": obj.name,
+                "type": obj.type,
+                "empty_display_type": obj.empty_display_type,
+                "empty_display_size": float(obj.empty_display_size)}
     raise CommandError("E_BAD_ARGS", f"unsupported object verb {verb!r}")
 
 
@@ -1675,7 +1713,30 @@ SCENE_RENDER_PROPS = {
     "resolution_percentage": Int,
     "samples": Int,
     "filepath": Str,
+    "random_colors": Bool,
 }
+
+
+def _scene_random_colors(scene: Any, enabled: bool) -> dict:
+    """Viewport colours: Display > Shading > Color = Object.
+
+    The colours live on each object (obj.color), so enabling writes one per
+    object; disabling only switches shading back to MATERIAL and keeps the
+    stored colours for the next switch back.
+    """
+    shading = getattr(getattr(scene, "display", None), "shading", None)
+    if shading is None or not hasattr(shading, "color_type"):
+        raise CommandError("E_UNSUPPORTED",
+                           "this scene has no display.shading.color_type")
+    objects = list(scene.objects)
+    if enabled:
+        rng = random.Random()
+        for obj in objects:
+            obj.color = (rng.uniform(0.2, 1.0), rng.uniform(0.2, 1.0),
+                         rng.uniform(0.2, 1.0), 1.0)
+    shading.color_type = "OBJECT" if enabled else "MATERIAL"
+    return {"random_colors": enabled, "objects": len(objects),
+            "color_type": shading.color_type}
 
 
 def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -1758,7 +1819,10 @@ def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             "resolution": [scene.render.resolution_x, scene.render.resolution_y],
             "samples": getattr(scene.eevee, "taa_render_samples", None),
         }
-        return {"scene": scene.name, "before": before, "after": after}
+        result = {"scene": scene.name, "before": before, "after": after}
+        if "random_colors" in props:
+            result.update(_scene_random_colors(scene, props["random_colors"]))
+        return result
     raise CommandError("E_BAD_ARGS", f"unsupported scene verb {verb!r}")
 
 # ------------------------------------------------------------------------ vse
@@ -2546,6 +2610,8 @@ def _object_precheck(target: str, verb: str, props: dict) -> None:
         _empty_image_props(props)
         if not str(props.get("path", "")).strip():
             raise CommandError("E_NOT_FOUND", "object.empty_image needs an image path")
+    elif verb == "set_display":
+        _empty_display_props(props)
     elif verb == "parent":
         if not str(props.get("parent", "")).strip():
             raise CommandError("E_BAD_ARGS", "object.parent needs a parent name")
@@ -2856,6 +2922,7 @@ DOMAINS: dict[str, dict] = {
                        "parent_bone": Str, "parent_vertices": Any_},
             "parent_clear": {"keep_transform": Bool},
             "set_visible": {"viewport": Bool, "render": Bool, "selectable": Bool},
+            "set_display": {"empty_display_type": Str, "empty_display_size": Float},
         },
         "no_target_verbs": ("create",),
         # empty_image names the object it is about to create: the target is
