@@ -670,6 +670,26 @@ def _object_parent_clear(obj: Any, props: dict) -> dict:
     return result
 
 
+EMPTY_IMAGE_DEPTHS = ("FRONT", "BACK")
+DEFAULT_EMPTY_IMAGE_SIZE = 5.0
+DEFAULT_EMPTY_IMAGE_OPACITY = 0.25
+
+
+def _empty_image_props(props: dict) -> dict:
+    """Validate the numeric/enum props of empty_image (precheck and apply share this)."""
+    size = float(props.get("size", DEFAULT_EMPTY_IMAGE_SIZE))
+    if not math.isfinite(size) or size <= 0.0:
+        raise CommandError("E_BAD_ARGS", "empty_image size must be greater than 0")
+    opacity = float(props.get("opacity", DEFAULT_EMPTY_IMAGE_OPACITY))
+    if not 0.0 <= opacity <= 1.0:
+        raise CommandError("E_BAD_ARGS", "empty_image opacity must be between 0 and 1")
+    depth = str(props.get("depth", "FRONT")).upper()
+    if depth not in EMPTY_IMAGE_DEPTHS:
+        raise CommandError("E_BAD_ARGS",
+                           f"empty_image depth must be FRONT or BACK, not {depth!r}")
+    return {"size": size, "opacity": opacity, "depth": depth}
+
+
 def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "create":
         if bpy.data.objects.get(target) is not None:
@@ -719,11 +739,50 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"deleted": target}
     if verb == "duplicate":
         collection_name = str(props.get("collection", ""))
+        # linked=True is Alt+D: the copy stays in sync through the same
+        # datablock; the default keeps Blender's Shift+D hard copy.
+        share_data = props.get("linked", False) is True
         copy = obj.copy()
-        if obj.data is not None:
+        if obj.data is not None and not share_data:
             copy.data = obj.data.copy()
-        linked = _link_object(copy, collection_name)
-        return {"duplicated": copy.name, "collection": linked}
+        collection = _link_object(copy, collection_name)
+        return {"duplicated": copy.name, "collection": collection,
+                "linked": share_data,
+                "data_name": copy.data.name if copy.data is not None else None}
+    if verb == "empty_image":
+        # A reference-image empty: an EMPTY object that draws an image in the
+        # viewport, with FRONT/BACK depth and an alpha for tracing over a model.
+        if bpy.data.objects.get(target) is not None:
+            raise CommandError("E_CONFLICT", f"an object named {target!r} already exists")
+        settings = _empty_image_props(props)
+        raw_path = str(props.get("path", ""))
+        path = os.path.abspath(os.path.expanduser(raw_path)) if raw_path else ""
+        if not path or not os.path.isfile(path):
+            raise CommandError("E_NOT_FOUND", f"no image file at {path!r}")
+        try:
+            image = bpy.data.images.load(path, check_existing=True)
+        except RuntimeError as exc:
+            raise CommandError("E_NOT_FOUND", f"cannot load image {path!r}: {exc}") from exc
+        created = bpy.data.objects.new(target, None)
+        # The image is the empty's object data; without it the display type
+        # has nothing to draw (real Blender keeps Object.type == EMPTY here).
+        created.data = image
+        created.empty_display_type = "IMAGE"
+        created.empty_display_size = settings["size"]
+        created.empty_image_offset = [0.0, 0.0]
+        created.color = (1.0, 1.0, 1.0, settings["opacity"])
+        # Blender only applies that alpha when this flag is on (default False).
+        created.use_empty_image_alpha = True
+        created.show_in_front = settings["depth"] == "FRONT"
+        if "location" in props:
+            created.location = props["location"]
+        if "rotation" in props:
+            created.rotation_euler = props["rotation"]
+        _link_object(created)
+        return {"created": created.name, "image": image.name,
+                "size": settings["size"], "depth": settings["depth"],
+                "opacity": settings["opacity"],
+                "location": [float(value) for value in created.location]}
     if verb == "parent":
         return _object_parent(obj, props)
     if verb == "parent_clear":
@@ -2480,6 +2539,10 @@ def _prefs_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 def _object_precheck(target: str, verb: str, props: dict) -> None:
     if verb == "create":
         plan.parse_mesh(props)
+    elif verb == "empty_image":
+        _empty_image_props(props)
+        if not str(props.get("path", "")).strip():
+            raise CommandError("E_NOT_FOUND", "object.empty_image needs an image path")
     elif verb == "parent":
         if not str(props.get("parent", "")).strip():
             raise CommandError("E_BAD_ARGS", "object.parent needs a parent name")
@@ -2775,20 +2838,26 @@ DOMAINS: dict[str, dict] = {
         "apply": _modifier_apply,
     },
     "object": {
-        "label": "Object lifecycle (create from a primitive or verts+faces, rename, delete, duplicate)",
+        "label": "Object lifecycle (create from a primitive or verts+faces, rename, "
+                 "delete, duplicate, reference-image empty)",
         "verbs": {
             "create": {"type": Str, "location": Vec3, "rotation": Vec3, "scale": Vec3,
                        "shape": Str, "size": Float, "collection": Str,
                        "verts": Any_, "faces": Any_, "edges": Any_},
             "rename": {"name": Str},
             "delete": {},
-            "duplicate": {"collection": Str},
+            "duplicate": {"collection": Str, "linked": Bool},
+            "empty_image": {"path": Str, "size": Float, "depth": Str,
+                            "opacity": Float, "location": Vec3, "rotation": Vec3},
             "parent": {"parent": Str, "parent_type": Str, "keep_transform": Bool,
                        "parent_bone": Str, "parent_vertices": Any_},
             "parent_clear": {"keep_transform": Bool},
             "set_visible": {"viewport": Bool, "render": Bool, "selectable": Bool},
         },
         "no_target_verbs": ("create",),
+        # empty_image names the object it is about to create: the target is
+        # required, but it must not exist yet, so it is not resolved here.
+        "unresolved_target_verbs": ("empty_image",),
         "precheck": _object_precheck,
         "apply": _object_apply,
     },
@@ -3080,6 +3149,9 @@ def validate(target: str, domain: str, verb: str, props: dict,
         raise CommandError("E_BAD_ARGS", f"{domain} has no verb {verb!r}")
     target_kind = data.get("target_kind", "object")
     optional = verb in data.get("no_target_verbs", ())
+    # A verb can take the name of an object that does not exist yet (it creates
+    # it). The target stays mandatory, it just is not looked up before apply.
+    unresolved = verb in data.get("unresolved_target_verbs", ())
     if not isinstance(target, str) or (not target and not optional):
         raise CommandError("E_BAD_ARGS", "target must be one name")
     if not isinstance(props, dict):
@@ -3094,7 +3166,8 @@ def validate(target: str, domain: str, verb: str, props: dict,
     if target_kind == "object":
         # allow_missing lets a dry run validate a step whose target an earlier
         # step in the same batch is about to create.
-        obj = None if optional else (bpy.data.objects.get(target) if allow_missing else _object(target))
+        obj = None if optional or unresolved else (
+            bpy.data.objects.get(target) if allow_missing else _object(target))
     else:
         obj = None
     precheck = data.get("precheck")
