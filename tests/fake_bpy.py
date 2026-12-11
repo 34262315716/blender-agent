@@ -645,6 +645,58 @@ class _BmeshOps:
         mesh.edges = FakeBMLayerCollection([])
         return {"geom_last": last_faces}
 
+    @staticmethod
+    def bisect_plane(mesh, geom=None, plane_co=(0.0, 0.0, 0.0), plane_no=(0.0, 0.0, 1.0),
+                     clear_inner=False, clear_outer=False, **kwargs):
+        """Cut the mesh with a plane by inserting a point on every crossing edge.
+
+        Real bmesh also splits the faces along the cut and can delete one side;
+        the fake only inserts the cut ring so tests can assert the ring without
+        depending on triangulation details.
+        """
+        coordinates = [tuple(float(value) for value in vert) for vert in mesh.verts]
+        normal = [float(value) for value in plane_no]
+        length = sum(value * value for value in normal) ** 0.5
+        if length == 0.0:
+            return {"geom_cut": [], "geom": []}
+        normal = [value / length for value in normal]
+        offset = sum(normal[axis] * float(plane_co[axis]) for axis in range(3))
+        side = [sum(normal[axis] * point[axis] for axis in range(3)) - offset
+                for point in coordinates]
+        new_points = []
+        cut_index = {}
+        for face in mesh.faces:
+            face = tuple(int(index) for index in face)
+            for position in range(len(face)):
+                first = face[position]
+                second = face[(position + 1) % len(face)]
+                key = (first, second) if first < second else (second, first)
+                if key in cut_index:
+                    continue
+                if side[first] * side[second] < 0.0:
+                    factor = side[first] / (side[first] - side[second])
+                    point = [coordinates[first][axis]
+                             + (coordinates[second][axis] - coordinates[first][axis]) * factor
+                             for axis in range(3)]
+                    cut_index[key] = len(coordinates) + len(new_points)
+                    new_points.append(point)
+        rebuilt = []
+        for face in mesh.faces:
+            face = tuple(int(index) for index in face)
+            polygon = []
+            for position in range(len(face)):
+                first = face[position]
+                second = face[(position + 1) % len(face)]
+                key = (first, second) if first < second else (second, first)
+                polygon.append(first)
+                if key in cut_index:
+                    polygon.append(cut_index[key])
+            rebuilt.append(tuple(polygon))
+        mesh.verts = coordinates + new_points
+        mesh.faces = rebuilt
+        mesh.edges = FakeBMLayerCollection([])
+        return {"geom_cut": [cut_index[key] for key in cut_index], "geom": []}
+
 
 def _rotate_point(point, centre, axis, radians):
     """Rodrigues rotation of one point around an axis through centre."""
@@ -1582,6 +1634,8 @@ class FakeScene:
             rotation_quaternion=[1.0, 0.0, 0.0, 0.0],
             rotation_mode="XYZ",
         )
+        self.display = types.SimpleNamespace(
+            shading=types.SimpleNamespace(color_type="MATERIAL", light="STUDIO"))
         self.collection = FakeCollection(name + " Collection")
         self.sequence_editor = None
         self.frame_start = 1
