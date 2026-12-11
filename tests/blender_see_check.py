@@ -1,5 +1,5 @@
-import bpy, sys, time
-sys.path.insert(0, r"E:\\file\\blender-agent\\addon")
+import bpy, os, sys, time
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon"))
 from bkit import commands, txn
 bpy.utils.register_class(txn.BKIT_OT_txn_apply)
 

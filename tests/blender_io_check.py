@@ -1,5 +1,5 @@
 import bpy, sys, tempfile, os
-sys.path.insert(0, r"E:\\file\\blender-agent\\addon")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "addon"))
 from bkit import commands
 
 def call(domain, verb, target, props=None):

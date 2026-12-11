@@ -1,5 +1,5 @@
-import bpy, sys, threading, time
-ROOT = r"E:\\file\\blender-agent"
+import bpy, os, sys, threading, time
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT + r"\\addon")
 sys.path.insert(0, ROOT + r"\\client")
 
