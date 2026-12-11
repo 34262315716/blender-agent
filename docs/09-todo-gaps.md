@@ -14,6 +14,8 @@
 
 **P2 四项（2026-12-11）**：吸附 `transform.snap`（GRID / CURSOR / VERTEX / SURFACE）、关联复制 `object.duplicate {linked}`、参考图 `object.empty_image`、旋绕 `mesh.spin`。
 
+**P3 五项（2026-12-11）**：平面切分 `mesh.bisect`、圆环化 `mesh.circle`、衰减编辑 `mesh.transform` 的 falloff、空物体显示类型 `object.set_display`、视图随机色 `scene.set {random_colors}`。
+
 ---
 
 ## P1 · 高频缺失（2026-12-11 已清空）
@@ -38,30 +40,15 @@
 
 ---
 
-## P3 · 边角
+## P3 · 边角（2026-12-11 已清空）
 
-### 10. 切刀 knife（K）
-- **现状**：无。
-- **影响**：交互式在面上画刀切出新边。**这是交互工具，AI 用起来价值有限**——同样效果通常能用 `mesh.fill` + `bmesh.ops.bisect_plane` 或 `meshx.loop_cut` 达到。
-- **修法**：`mesh.bisect(plane_co, plane_no, clear_inner=false, clear_outer=false)` 更实用；纯交互式 knife 可不做。
-- **验收**：bisect 一个立方体，切面处新增一圈顶点与一个 n-gon 面。
+五项全部落地，真机回归 `tests/blender_p3_check.py` 通过。实测备忘：
 
-### 11. LoopTools 圆环
-- **现状**：无。
-- **影响**：把一排点排成正圆（做轮毂、管道口）。属于第三方 addon（LoopTools）能力，不是 Blender 原生。
-- **修法**：`mesh.circle(verts=[...], radius=null)` 自实现（算中心与平均半径，按角度重排）。
-- **验收**：把 8 个散点排成半径 1 的正八边形。
-
-### 12. 空物体显示类型
-- **现状**：只读。
-- **修法**：`object.set_display(target, empty_display_type="PLAIN_AXES"|"SPHERE"|"CUBE"|"IMAGE"...)`。
-- **验收**：改成 SPHERE 后视口显示球。
-
-### 13. 视图随机色
-- **现状**：无。
-- **影响**：视口按对象随机上色，用来分辨相邻部件。
-- **修法**：`scene.set(random_colors=true)` 或 `shading` 域补一个开关。
-- **验收**：开启后 object.color 各不相同。
+- **`mesh.bisect`**：平面切分，替掉交互式 knife。真机切立方体：8v/6f → 12v/10f，切环落在平面上；`clear_inner` 删掉一侧。fake 只插切点不切面，所以单测不断言面数。
+- **`mesh.circle`**：把选中顶点排成正圆（LoopTools 风格）。8 个散点 → 半径 1.0（误差 <2e-8）、相邻夹角 π/4；不传 `verts` 时读当前选择。
+- **`mesh.transform` + falloff**：`{center, falloff_radius, falloff_type, falloff_invert}`。LINEAR 高度按距离递减（0.5/0.4/0.3/0.2/0.1）；SMOOTH 在 3×3 网格上中心 0.5、边 0.25、角 0.10。不给 radius 时保持原来的等量移动。
+- **`object.set_display`**：8 种 empty_display_type + size，非 EMPTY 也能设（Blender 属性对所有 object 存在）。
+- **`scene.set {random_colors}`**：开 = 每个对象写随机 `obj.color` + `display.shading.color_type="OBJECT"`；关 = 回 "MATERIAL"，颜色保留。
 
 ---
 
@@ -71,7 +58,7 @@
 |---|---|---|
 | 第一批 | ~~挤出变体、对象可见性、3D 光标、rip~~（**已完成 2026-12-11**） | 都是「每做一个模型都会碰到」的 |
 | 第二批 | ~~吸附、旋绕、关联复制、参考图~~（**已完成 2026-12-11**） | 工作流级，缺了会系统性错位 |
-| 第三批（下一批） | 衰减编辑、LoopTools 圆环、bisect 切面 | 造型辅助 |
+| 第三批 | ~~衰减编辑、LoopTools 圆环、bisect 切面~~（**已完成 2026-12-11**） | 造型辅助 |
 | 不做 | 交互式 knife | AI 用不上，bisect 已覆盖效果 |
 
 ---

@@ -2,7 +2,7 @@
 
 让 AI agent **结构化地接管 Blender**：命令走 JSON 协议、单步可回退、每步可验收。
 
-> 状态（2026-12-11）：**41 个域 / 583 个单元测试 / 真机无头冒烟通过**。工具面 9 个 MCP 工具，能力按 `domain` 参数展开；建模技能层 9 张卡（`skills/`），经 `bkit_skill` 按需加载。待补能力见 [docs/09-todo-gaps.md](docs/09-todo-gaps.md)（P1/P2 八项已完成，下一批是 P3 衰减编辑/LoopTools 圆环/bisect）。
+> 状态（2026-12-11）：**41 个域 / 639 个单元测试 / 真机无头冒烟通过**。工具面 9 个 MCP 工具，能力按 `domain` 参数展开；建模技能层 9 张卡（`skills/`），经 `bkit_skill` 按需加载。待补能力见 [docs/09-todo-gaps.md](docs/09-todo-gaps.md)（P1/P2/P3 十三项全部完成，余下是交互式 knife 这类 AI 用不上的）。
 
 ## 为什么重造
 

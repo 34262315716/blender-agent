@@ -64,14 +64,14 @@
 | --- | --- | --- |
 | `transform` | `set` / `snap` | `location` / `rotation_euler` / `scale`（vec3）/ `mode`(GRID/CURSOR/VERTEX/SURFACE) / `to` / `axis`(ALL/X/Y/Z) / `grid_size` |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
-| `object` | `create` / `rename` / `delete` / `duplicate` / `empty_image` / `set_visible` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` |
-| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` / `spin` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) / `center`+`axis`+`steps`+`angle`（旋绕，angle 是度，steps ≤256） |
+| `object` | `create` / `rename` / `delete` / `duplicate` / `empty_image` / `set_visible` / `set_display` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` / `empty_display_type`+`empty_display_size` |
+| `mesh` | `extrude` / `bevel` / `inset` / `triangulate` / `spin` / `bisect` / `circle` / `transform` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) / `center`+`axis`+`steps`+`angle`（旋绕，angle 是度，steps ≤256）/ `plane_co`+`plane_no`+`clear_inner`+`clear_outer`（切分）/ `verts`+`radius`（圆环化）/ `matrix`+`center`+`falloff_radius`+`falloff_type`（衰减变换） |
 | `material` | `create` / `assign` / `clear` / `remove` | `color`(vec3) / `metallic` / `roughness` / `alpha` / `name` |
 | `constraint` | `add` / `set` / `remove` | `type` / `name` / `*` |
 | `light` | `create` / `set` / `remove` | `type`(SUN/POINT/SPOT/AREA) / `energy` / `color` / `location` |
 | `camera` | `create` / `set` / `remove` | `lens` / `location` / `rotation` / `active` |
 | `world` | `create` / `set` / `activate` / `remove` | `color` / `strength` |
-| `scene` | `set` / `cursor` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `location`+`rotation`（游标，至少给一个） / `activate` / `force` |
+| `scene` | `set` / `cursor` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `random_colors`（视图随机色）/ `location`+`rotation`（游标） / `activate` / `force` |
 | `node` | `add` / `link` / `set` / `remove` / `list` | `type` / `name` / `from_node` / `from_socket` / `to_node` / `to_socket`（可加 `*_node_type` 按类型定位，中文界面用得上） |
 | `animation` | `keyframe` / `list` / `delete` / `clear` | `data_path` / `frame` / `value`（5.3 的 layered action 已适配） |
 | `io` | `export` / `import` | `format`(obj/fbx/gltf/stl) / `path` / `axis_forward` / `axis_up` / `apply_rotation` |
@@ -303,7 +303,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ### 规模
 
-41 个域；583 个单元测试（P1 后 531，P2 后 583，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
+41 个域；639 个单元测试（P1 后 531、P2 后 583、P3 后 639，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
 
 ### 技能层
 

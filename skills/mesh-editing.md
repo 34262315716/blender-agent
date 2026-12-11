@@ -51,6 +51,9 @@ bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # �
 | 挤出（各自独立） | `mesh.extrude {mode:"INDIVIDUAL", offset:[...], faces:[...]}` | 每个面自己一团，不共享边 |
 | 断开撕开 | `mesh.rip {verts:[...]}` 或 `{edges:[...]}` | 优先给 verts（自动取相邻边）；**单条边真机 no-op**，看返回的 `split` 布尔确认有没有撕开 |
 | 旋绕复制 | `mesh.spin {center:[x,y,z], axis:"Z", steps:7, angle:350}` | 绕轴扫掠；angle 给**度**；steps 是复制份数（≤256） |
+| 平面切分 | `mesh.bisect {plane_co:[0,0,0], plane_no:[0,0,1]}` | 平刀切一刀；`clear_inner`/`clear_outer` 删掉一侧 |
+| 圆环化 | `mesh.circle {verts:[...], radius:1.0}` | 把一圈点排成正圆；不传 verts 用当前选择 |
+| 衰减变换 | `mesh.transform {verts:[...], matrix:..., center:[0,0,0], falloff_radius:1.0, falloff_type:"SMOOTH"}` | 按到中心的距离加权；不给 radius 就是等量移动 |
 | 内插 | `mesh.inset {thickness:0.05, faces:[...]}` | thickness 米 |
 | 倒角 | `mesh.bevel {width:0.02, segments:2, edges:[...]}` | width 米 / segments 1–6 |
 | 环切 | `meshx.loop_cut {at:1, axis:"X"}` | at=第几段、axis=X/Y/Z |
