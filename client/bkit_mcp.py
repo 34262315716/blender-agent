@@ -8,13 +8,47 @@ Configure it as a stdio MCP server; every tool maps 1:1 to a bridge command.
 from __future__ import annotations
 
 import json
+import os
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bkit_client import Client  # noqa: E402
+from bkit_client import Client, list_instances, resolve_port  # noqa: E402
 
-PORT = int(__import__("os").environ.get("BKIT_PORT", "9878"))
+PORT = int(os.environ.get("BKIT_PORT", "9878"))
+# Which Blender window to drive when several are open: a pid, a substring of
+# the .blend path, or "latest". Empty means the newest live instance.
+TARGET = os.environ.get("BKIT_TARGET", "")
+_CACHE: dict = {"at": 0.0, "port": None}
+_CACHE_TTL = 1.5
+
+
+def current_port() -> int:
+    """Resolve the bridge port once per _CACHE_TTL, newest window by default."""
+    now = time.time()
+    if now - _CACHE["at"] < _CACHE_TTL:
+        return int(_CACHE["port"] or PORT)
+    port = resolve_port(TARGET)
+    _CACHE["port"] = port
+    _CACHE["at"] = now
+    return int(port or PORT)
+
+
+def instance_summary() -> str:
+    rows = list_instances()
+    if not rows:
+        return f"no registered bkit instance; using fixed port {PORT}"
+    lines = []
+    for row in rows:
+        lines.append(
+            "{pid} port={port} {blend}".format(
+                pid=row.get("pid"),
+                port=row.get("port"),
+                blend=row.get("file") or row.get("blend") or "(unsaved)",
+            )
+        )
+    return "; ".join(lines)
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 CONTENT_DIRS = {
     "command_set": Path(__file__).resolve().parent.parent / "command_sets",
@@ -41,18 +75,8 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {
-                    "type": "string",
-                    "enum": [
-                        "list", "get", "modifiers", "faces", "edges",
-                        # topology adjacency (mesh editing layer)
-                        "neighbors", "loops", "connected", "path",
-                        # per-element geometry: center / normal / area / length
-                        "geometry",
-                    ],
-                },
+                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges"]},
                 "name": {"type": "string"},
-                "props": {"type": "object"},
                 "limit": {"type": "integer"},
                 "offset": {"type": "integer"},
             },
@@ -140,6 +164,19 @@ TOOLS = [
             "required": ["code"],
         },
     },
+    {
+        "name": "bkit_instances",
+        "description": "List every Blender window running a bkit bridge (pid, port, open .blend, blender version). Each window binds its own port now, so call this before work when several are open.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "bkit_use",
+        "description": "Point later bkit calls at one Blender window: a pid, part of its .blend path, or 'latest' (default). Empty target goes back to the newest window.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"target": {"type": "string"}},
+        },
+    },
 ]
 
 
@@ -218,18 +255,52 @@ def handle(request: dict) -> None:
             _reply({"jsonrpc": "2.0", "id": request_id,
                     "result": {"content": [{"type": "text", "text": body}], "isError": failed}})
             return
+        if name == "bkit_instances":
+            rows = list_instances()
+            body = json.dumps(rows, ensure_ascii=False, indent=1) if rows else instance_summary()
+            _reply({"jsonrpc": "2.0", "id": request_id,
+                    "result": {"content": [{"type": "text", "text": body}], "isError": False}})
+            return
+        if name == "bkit_use":
+            global TARGET
+            TARGET = str(arguments.get("target", "")).strip()
+            _CACHE["at"] = 0.0
+            rows = list_instances()
+            selected = None
+            needle = TARGET.lower()
+            for row in rows:
+                if not needle or needle == "latest":
+                    selected = row
+                    break
+                if needle.isdigit() and str(row.get("pid")) == needle:
+                    selected = row
+                    break
+                if needle in str(row.get("file") or row.get("blend") or "").lower():
+                    selected = row
+                    break
+            payload = {
+                "target": TARGET or "latest",
+                "selected": selected,
+                "live": len(rows),
+                "port": current_port(),
+            }
+            _reply({"jsonrpc": "2.0", "id": request_id,
+                    "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+                               "isError": selected is None}})
+            return
         if name not in {tool["name"] for tool in TOOLS}:
             _error(request_id, -32602, f"unknown tool {name!r}")
             return
+        port = current_port()
         try:
-            with Client(port=PORT) as client:
+            with Client(port=port) as client:
                 response = client.call(name, arguments)
         except OSError as exc:
             _reply({
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"bridge unreachable on {PORT}: {exc}"}],
+                    "content": [{"type": "text", "text": f"bridge unreachable on {port}: {exc}; targets: {instance_summary()}"}],
                     "isError": True,
                 },
             })
