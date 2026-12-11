@@ -176,6 +176,23 @@ class FalloffCase(unittest.TestCase):
                 "falloff_invert": "yes", "matrix": lift(0.5)})
         self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
+    def test_falloff_rejects_non_finite_inputs(self):
+        # "nan"/"inf" parse through float() without raising, so the verb must
+        # check finiteness itself or it writes NaN coordinates.
+        self.cross()
+        for bad_radius in ("nan", "inf", float("nan"), float("inf")):
+            with self.assertRaises(CommandError) as caught:
+                call("Cross", "transform", {
+                    "verts": [0], "center": [0, 0, 0],
+                    "falloff_radius": bad_radius, "matrix": lift(0.5)})
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+        for bad_center in ([float("inf"), 0.0, 0.0], ["nan", 0.0, 0.0]):
+            with self.assertRaises(CommandError) as caught:
+                call("Cross", "transform", {
+                    "verts": [0], "center": bad_center,
+                    "falloff_radius": 1.0, "matrix": lift(0.5)})
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
     def test_falloff_is_in_the_catalog(self):
         props = domains.catalog("mesh", "transform")["props"]
         for key in ("center", "falloff_radius", "falloff_type", "falloff_invert"):

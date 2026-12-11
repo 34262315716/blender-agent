@@ -242,5 +242,47 @@ if random_off is not None:
           bpy.context.scene.display.shading.color_type == "MATERIAL",
           bpy.context.scene.display.shading.color_type)
 
+expect_error("FALLOFF_NAN_RADIUS",
+             lambda: call("Cross", "mesh", "transform",
+                          {"verts": [0], "falloff_radius": "nan", "matrix": lift}),
+             "E_BAD_ARGS")
+expect_error("FALLOFF_INF_CENTER",
+             lambda: call("Cross", "mesh", "transform",
+                          {"verts": [0], "center": ["inf", 0, 0],
+                           "falloff_radius": 1.0, "matrix": lift}),
+             "E_BAD_ARGS")
+expect_error("BISECT_BOTH_SIDES",
+             lambda: call("BisectCube", "mesh", "bisect",
+                          {"plane_co": [0, 0, 0], "plane_no": [0, 0, 1],
+                           "clear_inner": True, "clear_outer": True}),
+             "E_BAD_ARGS")
+expect_error("BISECT_NAN_PLANE",
+             lambda: call("BisectCube", "mesh", "bisect",
+                          {"plane_co": [0, 0, 0], "plane_no": ["nan", 0, 1]}),
+             "E_BAD_ARGS")
+
+# irregular angles must still land on a regular octagon around the verb's centre
+import math as _math
+irregular = [(_math.cos(_math.radians(angle)), _math.sin(_math.radians(angle)), 0.0)
+             for angle in (3, 41, 77, 130, 168, 205, 262, 330)]
+ring_data = bpy.data.meshes.new("IrregularRing")
+ring_data.from_pydata(irregular, [], [])
+ring_obj = bpy.data.objects.new("IrregularRing", ring_data)
+bpy.context.scene.collection.objects.link(ring_obj)
+even = show("CIRCLE_UNEVEN_INPUT", lambda: call("IrregularRing", "mesh", "circle",
+                                                   {"verts": list(range(8)), "radius": 1.0}))
+if even is not None:
+    centre = even["center"]
+    probe = sorted(_math.degrees(_math.atan2(vertex.co[1] - centre[1],
+                                             vertex.co[0] - centre[0])) % 360.0
+                   for vertex in ring_data.vertices)
+    gaps = [(probe[(index + 1) % 8] - probe[index]) % 360.0 for index in range(8)]
+    check("CIRCLE_UNEVEN_GAPS", all(abs(gap - 45.0) < 1e-4 for gap in gaps), gaps)
+
+expect_error("CIRCLE_INF_RADIUS",
+             lambda: call("IrregularRing", "mesh", "circle",
+                          {"verts": list(range(8)), "radius": "inf"}),
+             "E_BAD_ARGS")
+
 print("FAILED", FAILED)
 print("P3_CHECK_DONE" if FAILED == 0 else "P3_CHECK_FAILED")

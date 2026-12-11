@@ -285,6 +285,8 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.merge` | verts / mode / distance | mode: CENTER / CURSOR / COLLAPSE / DISTANCE |
 | `mesh.rip` | edges / verts | 断开（撕开）沿边剪缝。**真机行为**：`bmesh.ops.split_edges` 需要一条连续的边缝（≥2 条相邻边）才分出两侧；单条边在真机是 no-op。按 `verts` 给会取该顶点的全部相邻边，是更可靠的主路径。返回带 `split` 布尔：`false` 表示没撕开（附带 `warning`），调用方不用自己比 before/after |
 | `mesh.spin` | center / axis / steps / angle / faces / use_duplicate | 绕轴扫掠复制。angle 给**度**（内部转弧度），steps 是复制份数（≤256），axis 接受 X/Y/Z 或三分量向量 |
+| `mesh.bisect` | plane_co / plane_no / clear_inner / clear_outer | 平面切分；切面**不自动封盖**，要盖用 `mesh.fill`；两个 clear 同真会被拒 |
+| `mesh.circle` | verts / radius | 把选中顶点**等分**排成正圆（不是保留原角度）；中心为顶点平均值 |
 | `meshx.loop_cut` | at / axis | 环切 |
 
 查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。

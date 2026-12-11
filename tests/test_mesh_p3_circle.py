@@ -137,6 +137,34 @@ class CircleCase(unittest.TestCase):
             call("Stack", "circle", {"verts": [0, 1, 2]})
         self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
+    def test_circle_spreads_uneven_points_evenly(self):
+        # Irregular input angles must still yield a regular octagon; keeping
+        # the raw angles would leave a lopsided ring.
+        angles = [3, 41, 77, 130, 168, 205, 262, 330]
+        points = [(math.cos(math.radians(angle)), math.sin(math.radians(angle)), 0.0)
+                  for angle in angles]
+        self.make("Ring", points)
+        result = call("Ring", "circle", {"verts": list(range(8)), "radius": 1.0})
+        data = bpy.data.objects.get("Ring").data
+        # Angles are measured around the verb's own centre: the average of
+        # irregular points is not the origin, so using (0, 0) would misread
+        # a perfectly even ring.
+        center = result["center"]
+        placed = sorted(
+            math.degrees(math.atan2(vertex.co[1] - center[1],
+                                    vertex.co[0] - center[0])) % 360.0
+            for vertex in data.vertices)
+        gaps = [(placed[(index + 1) % 8] - placed[index]) % 360.0 for index in range(8)]
+        for gap in gaps:
+            self.assertAlmostEqual(gap, 45.0, places=4)
+
+    def test_circle_rejects_non_finite_radius(self):
+        self.make("Ring", scattered_ring())
+        for bad in ("nan", "inf", float("inf")):
+            with self.assertRaises(CommandError) as caught:
+                call("Ring", "circle", {"verts": list(range(8)), "radius": bad})
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
     def test_circle_is_in_the_catalog(self):
         verbs = domains.catalog("mesh")["verbs"]
         self.assertIn("circle", verbs)

@@ -436,9 +436,13 @@ def _vec3_value(value: Any, name: str) -> tuple[float, float, float]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise CommandError("E_BAD_ARGS", f"{name} must be three numbers")
     try:
-        return tuple(float(item) for item in value)
+        numbers = tuple(float(item) for item in value)
     except (TypeError, ValueError) as exc:
         raise CommandError("E_BAD_ARGS", f"{name} must be three numbers") from exc
+    # float("nan") parses without raising, so finiteness needs its own check.
+    if not all(math.isfinite(number) for number in numbers):
+        raise CommandError("E_BAD_ARGS", f"{name} must be three finite numbers")
+    return numbers
 
 
 def _bool_value(value: Any, name: str, default: bool = False) -> bool:
@@ -486,9 +490,13 @@ def _transform(obj: Any, props: dict) -> dict:
 
     falloff_radius = props.get("falloff_radius")
     if falloff_radius is not None:
-        falloff_radius = float(falloff_radius)
-        if falloff_radius <= 0.0:
-            raise CommandError("E_BAD_ARGS", "falloff_radius must be positive")
+        try:
+            falloff_radius = float(falloff_radius)
+        except (TypeError, ValueError) as exc:
+            raise CommandError("E_BAD_ARGS", "falloff_radius must be a number") from exc
+        if not math.isfinite(falloff_radius) or falloff_radius <= 0.0:
+            raise CommandError(
+                "E_BAD_ARGS", "falloff_radius must be a positive finite number")
     falloff_type = str(props.get("falloff_type", "LINEAR")).upper()
     if falloff_type not in FALLOFF_TYPES:
         raise CommandError(
@@ -1110,6 +1118,10 @@ def _bisect(obj: Any, props: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "plane_no must not be a zero vector")
     clear_inner = _bool_value(props.get("clear_inner"), "clear_inner")
     clear_outer = _bool_value(props.get("clear_outer"), "clear_outer")
+    if clear_inner and clear_outer:
+        raise CommandError(
+            "E_BAD_ARGS",
+            "clear_inner and clear_outer cannot both be true (that removes the whole mesh)")
     before = _counts(mesh)
     with _bmesh(obj) as bm:
         geom = list(bm.verts) + list(bm.edges) + list(bm.faces)
@@ -1172,8 +1184,10 @@ def _circle(obj: Any, props: dict) -> dict:
 
     The centre is the average of the picked vertices and the plane normal is
     the average normal of the faces touching them (Z when there are no faces,
-    which is what a cloud of loose vertices gets). Each vertex keeps its own
-    angle around the centre and is pushed to the requested radius.
+    which is what a cloud of loose vertices gets). The vertices keep their
+    angular order around the centre but are then spread evenly: N points land
+    on a regular N-gon, which is what "arrange into a circle" means and what
+    uneven input needs (keeping raw angles would leave a lopsided ring).
     """
     mesh = _mesh(obj)
     picked = props.get("verts")
@@ -1210,22 +1224,34 @@ def _circle(obj: Any, props: dict) -> dict:
     raw_radius = props.get("radius")
     if raw_radius is None:
         radius = sum(math.dist(point, center) for point in points) / count
-        if radius <= 1e-9:
+        if not math.isfinite(radius) or radius <= 1e-9:
             raise CommandError(
                 "E_BAD_ARGS",
                 "all picked vertices sit on the centre; pass radius explicitly")
     else:
-        radius = float(raw_radius)
-        if radius <= 0.0:
-            raise CommandError("E_BAD_ARGS", "circle radius must be positive")
+        try:
+            radius = float(raw_radius)
+        except (TypeError, ValueError) as exc:
+            raise CommandError("E_BAD_ARGS", "circle radius must be a number") from exc
+        if not math.isfinite(radius) or radius <= 0.0:
+            raise CommandError(
+                "E_BAD_ARGS", "circle radius must be a positive finite number")
 
-    for index, point in zip(indices, points):
+    angles = []
+    for point in points:
         offset = (point[0] - center[0], point[1] - center[1], point[2] - center[2])
-        angle = math.atan2(_dot(offset, bitangent), _dot(offset, tangent))
+        angles.append(math.atan2(_dot(offset, bitangent), _dot(offset, tangent)))
+    # Keep the angular order (so the ring does not twist), then spread evenly.
+    order = sorted(range(count), key=lambda position: angles[position])
+    step = math.tau / count
+    base = angles[order[0]]
+    for position, source in enumerate(order):
+        angle = base + position * step
+        target = indices[source]
         placed = tuple(center[axis] + tangent[axis] * (radius * math.cos(angle))
                        + bitangent[axis] * (radius * math.sin(angle))
                        for axis in range(3))
-        mesh.vertices[index].co = placed
+        mesh.vertices[target].co = placed
     mesh.update()
     return {"object": _mesh_name(obj), "verts": len(indices),
             "center": list(center), "radius": radius}

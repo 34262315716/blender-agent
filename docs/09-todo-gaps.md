@@ -44,8 +44,8 @@
 
 五项全部落地，真机回归 `tests/blender_p3_check.py` 通过。实测备忘：
 
-- **`mesh.bisect`**：平面切分，替掉交互式 knife。真机切立方体：8v/6f → 12v/10f，切环落在平面上；`clear_inner` 删掉一侧。fake 只插切点不切面，所以单测不断言面数。
-- **`mesh.circle`**：把选中顶点排成正圆（LoopTools 风格）。8 个散点 → 半径 1.0（误差 <2e-8）、相邻夹角 π/4；不传 `verts` 时读当前选择。
+- **`mesh.bisect`**：平面切分，替掉交互式 knife。真机切立方体：8v/6f → 12v/10f，切环落在平面上；`clear_inner` 删掉一侧。**切面开口不会自动封盖**（真机也一样），要盖面用 `mesh.fill`。`clear_inner` 与 `clear_outer` 同真会被拒（会清空整个网格）。fake 只插切点不切面，所以单测不断言面数。
+- **`mesh.circle`**：把选中顶点排成正圆（LoopTools 风格）。**按角度顺序等分**：8 个任意角度的散点也会排成正八边形（相邻夹角 45.000°，误差 <1e-5）；中心是选中顶点的平均值，不是原点。不传 `verts` 时读当前选择。
 - **`mesh.transform` + falloff**：`{center, falloff_radius, falloff_type, falloff_invert}`。LINEAR 高度按距离递减（0.5/0.4/0.3/0.2/0.1）；SMOOTH 在 3×3 网格上中心 0.5、边 0.25、角 0.10。不给 radius 时保持原来的等量移动。
 - **`object.set_display`**：8 种 empty_display_type + size，非 EMPTY 也能设（Blender 属性对所有 object 存在）。
 - **`scene.set {random_colors}`**：开 = 每个对象写随机 `obj.color` + `display.shading.color_type="OBJECT"`；关 = 回 "MATERIAL"，颜色保留。

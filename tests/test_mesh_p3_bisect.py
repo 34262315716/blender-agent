@@ -146,6 +146,21 @@ class BisectCase(unittest.TestCase):
             call("Empty1", "bisect", {"plane_co": [0, 0, 0], "plane_no": [0, 0, 1]})
         self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
+    def test_bisect_rejects_clearing_both_sides(self):
+        self.cube()
+        with self.assertRaises(CommandError) as caught:
+            call("Cube", "bisect", {"plane_co": [0, 0, 0], "plane_no": [0, 0, 1],
+                                    "clear_inner": True, "clear_outer": True})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
+    def test_bisect_rejects_non_finite_plane(self):
+        self.cube()
+        for props in ({"plane_co": [0, 0, 0], "plane_no": ["nan", 0, 1]},
+                      {"plane_co": ["inf", 0, 0], "plane_no": [0, 0, 1]}):
+            with self.assertRaises(CommandError) as caught:
+                call("Cube", "bisect", props)
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
     def test_bisect_is_in_the_catalog(self):
         verbs = domains.catalog("mesh")["verbs"]
         self.assertIn("bisect", verbs)
