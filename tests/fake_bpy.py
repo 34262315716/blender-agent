@@ -622,7 +622,9 @@ class _BmeshOps:
         created = []
         last_faces = []
         for step in range(count):
-            radians = math.radians(float(angle)) * float(step + 1) / float(count)
+            # bmesh.ops.spin takes radians, not degrees; converting again here
+            # silently halved every unit-test rotation.
+            radians = float(angle) * float(step + 1) / float(count)
             mapping = {}
             for face in targets:
                 for index in face:
