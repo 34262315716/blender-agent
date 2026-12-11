@@ -283,7 +283,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.bridge` | edges_a / edges_b / segments | 桥接两圈边；segments>0 时两圈顶点数必须相等 |
 | `mesh.transform` | verts / matrix | 只对指定顶点应用 4×4 矩阵，不动物体变换 |
 | `mesh.merge` | verts / mode / distance | mode: CENTER / CURSOR / COLLAPSE / DISTANCE |
-| `mesh.rip` | edges / verts | 断开（撕开）沿边剪缝。**真机行为**：`bmesh.ops.split_edges` 需要一条连续的边缝（≥2 条相邻边）才分出两侧；单条边在真机是 no-op。按 `verts` 给会取该顶点的全部相邻边，是更可靠的主路径。返回 before/after 计数，顶点数没变就是没撕开 |
+| `mesh.rip` | edges / verts | 断开（撕开）沿边剪缝。**真机行为**：`bmesh.ops.split_edges` 需要一条连续的边缝（≥2 条相邻边）才分出两侧；单条边在真机是 no-op。按 `verts` 给会取该顶点的全部相邻边，是更可靠的主路径。返回带 `split` 布尔：`false` 表示没撕开（附带 `warning`），调用方不用自己比 before/after |
 | `meshx.loop_cut` | at / axis | 环切 |
 
 查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。

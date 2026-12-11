@@ -74,7 +74,10 @@ class ExtrudeRegionTest(ExtrudeVariantCase):
         result = call("Cube", "extrude", {"faces": [1], "offset": [0.0, 0.0, 0.5]})
         self.assertEqual("REGION", result["mode"])
         self.assertEqual({"verts": 8, "faces": 6}, result["before"])
-        self.assertEqual({"verts": 12, "faces": 10}, result["after"])
+        # Real bmesh keeps the extruded source face in place and flips it, so
+        # one face yields 4 new verts and 5 new faces (cap + 4 walls) on top of
+        # the original 6: 12 verts / 11 faces. The fake mirrors that.
+        self.assertEqual({"verts": 12, "faces": 11}, result["after"])
         self.assertEqual({"faces": 1, "edges": 12}, result["selection"])
         # One shared cap, moved as a unit to z = 0.5 + 0.5.
         self.assertEqual(4, len(self.added("Cube", 8)))

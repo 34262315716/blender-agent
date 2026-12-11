@@ -41,6 +41,9 @@ python tests/test_protocol.py
 # 无头 Blender：socket 全链路
 "E:/program/BLENDER/blender.exe" -b --factory-startup --python tests/blender_e2e.py
 
+# 无头 Blender：P1 动词回归（挤出三模式 / rip / 可见性 / 3D 光标）
+"E:/program/BLENDER/blender.exe" -b --factory-startup --python tests/blender_p1_check.py
+
 # 有 Blender 在跑时，从命令行发命令
 python client/bkit_client.py sys.ping
 python client/bkit_client.py scene.list

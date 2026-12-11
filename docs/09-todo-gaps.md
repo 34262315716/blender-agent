@@ -19,7 +19,7 @@
 四项全部落地并有单测 + 真机冒烟。真机实测备忘（下次改这块先看）：
 
 - **`mesh.extrude mode`**：REGION 一次挤出多面共用一个 cap；ALONG_NORMAL 逐面用 Newell 法线算出的方向推长度（offset 取 length，缺省 0.1）；INDIVIDUAL 走 `bmesh.ops.extrude_discrete_faces` 再整体平移。真机对照：两面 REGION → 14 顶点，INDIVIDUAL → 16 顶点。
-- **`mesh.rip`**：`bmesh.ops.split_edges` 需要一条**连续边缝**才分出两侧；**单条边在真机是 no-op**（源码按「未标记边」给顶点周围面分组，单边分不出两组）。按 `verts` 给会取该顶点的全部相邻边，是更稳的主路径。返回 before/after 计数，顶点数没变就是没撕开。
+- **`mesh.rip`**：`bmesh.ops.split_edges` 需要一条**连续边缝**才分出两侧；**单条边在真机是 no-op**（源码按「未标记边」给顶点周围面分组，单边分不出两组）。按 `verts` 给会取该顶点的全部相邻边，是更稳的主路径。返回 `split` 布尔 + `warning` 标明是否真的撕开。
 - **`object.set_visible`**：`viewport` / `render` / `selectable` 写 `hide_*`，EMPTY 也可隐藏，至少给一个标志。
 - **`scene.cursor`**：`location` + `rotation`（欧拉），`set_origin type="CURSOR"` 已实测原点精确落在光标处。
 

@@ -510,8 +510,14 @@ class _BmeshOps:
         if not targets:
             return {"geom": [], "faces": []}
         original = [tuple(int(index) for index in face) for face in mesh.faces]
-        removed = [] if use_keep_orig else list(targets)
-        remaining = [face for face in original if face not in removed]
+        if use_keep_orig:
+            remaining = original
+        else:
+            # Real Blender keeps the source face in place and flips it, then
+            # adds the new cap and its side walls on top. Deleting it made the
+            # fake disagree with the real face count (10 vs 11 for one face).
+            remaining = [tuple(reversed(face)) if face in targets else face
+                         for face in original]
         created_verts = []
         by_old = {}
         for face in targets:
@@ -559,6 +565,14 @@ class _BmeshOps:
         targets = {tuple(sorted((int(edge[0]), int(edge[1])))) for edge in (edges or [])}
         if not targets:
             return {}
+        # Real BM_mesh_edgesplit groups the faces around a vertex by the edges
+        # that are NOT marked. One lone marked edge leaves every face in the
+        # same group, so a vertex only separates when marked edges pass through
+        # it at least twice. Mirror that or the fake splits where Blender won't.
+        crossings = {}
+        for first, second in targets:
+            crossings[first] = crossings.get(first, 0) + 1
+            crossings[second] = crossings.get(second, 0) + 1
         faces = []
         created = []
         owners = {}
@@ -574,7 +588,8 @@ class _BmeshOps:
             corners = {index for pair in seam for index in pair}
             rebuilt = []
             for index in face:
-                if index not in corners or owners.setdefault(index, face) == face:
+                if (index not in corners or crossings.get(index, 0) < 2
+                        or owners.setdefault(index, face) == face):
                     rebuilt.append(index)
                     continue
                 if index not in duplicates:

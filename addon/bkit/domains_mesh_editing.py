@@ -858,8 +858,19 @@ def _rip(obj: Any, props: dict) -> dict:
         bm.edges.ensure_lookup_table()
         edges = [bm.edges[index] for index in sorted(picked)]
         bmesh.ops.split_edges(bm, edges=edges)
-    return {"object": _mesh_name(obj), "edges": len(edges),
-            "before": before, "after": _counts(obj.data)}
+    after = _counts(obj.data)
+    result = {"object": _mesh_name(obj), "edges": len(edges),
+              "before": before, "after": after}
+    if after["verts"] == before["verts"]:
+        # BM_mesh_edgesplit groups a vertex's faces by the edges that are NOT
+        # marked; one lone edge leaves a single group, so nothing splits.
+        result["split"] = False
+        result["warning"] = ("split_edges created no new vertices: a lone edge "
+                             "cannot be ripped on real Blender — pass a connected "
+                             "edge seam (two or more adjacent edges) or use verts")
+    else:
+        result["split"] = True
+    return result
 
 
 _HANDLERS = {

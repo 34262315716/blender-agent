@@ -61,19 +61,25 @@ class RipCase(unittest.TestCase):
 
 
 class RipSelectionTest(RipCase):
-    def test_edges_are_split_and_the_seam_is_duplicated(self):
+    def test_a_lone_edge_does_not_split(self):
+        # Real BM_mesh_edgesplit leaves a single marked edge alone: the faces
+        # around each endpoint stay connected by the unmarked edges. The verb
+        # reports it instead of pretending the rip worked.
         self.cube()
         result = call("Cube", "rip", {"edges": [0]})
         self.assertEqual("Cube", result["object"])
         self.assertEqual(1, result["edges"])
         self.assertEqual({"verts": 8, "edges": 12, "faces": 6}, result["before"])
-        self.assertEqual(10, result["after"]["verts"])
+        self.assertFalse(result["split"])
+        self.assertIn("warning", result)
+        self.assertEqual(8, result["after"]["verts"])
         self.assertEqual(6, result["after"]["faces"])
 
     def test_verts_contribute_every_adjacent_edge(self):
         self.cube()
         result = call("Cube", "rip", {"verts": [0]})
         self.assertEqual(3, result["edges"])
+        self.assertTrue(result["split"])
         self.assertGreater(result["after"]["verts"], result["before"]["verts"])
         self.assertEqual(6, result["after"]["faces"])
 
@@ -81,7 +87,8 @@ class RipSelectionTest(RipCase):
         self.cube()
         result = call("Cube", "rip", {"edges": [0], "verts": [6]})
         self.assertEqual(4, result["edges"])
-        self.assertEqual(14, result["after"]["verts"])
+        self.assertTrue(result["split"])
+        self.assertGreater(result["after"]["verts"], 8)
         self.assertEqual(6, result["after"]["faces"])
 
 
