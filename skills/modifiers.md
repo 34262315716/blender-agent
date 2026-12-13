@@ -82,14 +82,28 @@ bkit_edit target=骨架 domain=modifier verb=add props={"type":"SKIN"}
 弯曲支点 = 物体原点：先用 `meshx.set_origin type="GEOMETRY"` 或 `transform.set` 把原点挪到根部。
 蒙皮之后再加 SUBSURF；平滑着色要勾蒙皮面板里的开关，右键平滑对它无效。
 
-### 7. 应用：两种 apply 都已可用
+### 7. 应用：先看效果，再决定烘焙
+
+**加完修改器不要马上 apply。** 修改器是活的，参数、顺序、开关都能再调；一旦 apply 就烧进网格，改不回来。
+默认流程是「加 → 看 → 调 → 再看」，确认外形对了才应用：
+
+~~~text
+1. modifier.add ...                                  # 加
+2. bkit_query target=object what=bounds name=对象     # 看尺寸/包围盒变化
+3. bkit_see camera=... path=...                      # 出图看外形
+4. 不对就 modifier.set 调参数 / modifier.move 调顺序 / 关掉 show_viewport 对比
+5. 确认后才 modifier.apply                            # 烘焙，不可逆
+~~~
+
+什么时候**必须**应用：要继续挤面/改顶点（mesh 动词只作用于原始网格）、要交付烘焙结果、要单独调阵列里的某一片。
+什么时候**不该**应用：还在试参数、还要改栈顺序、只是想让视图变快（用 `show_viewport` 关掉即可）。
 
 ~~~text
 bkit_edit target=对象 domain=modifier verb=apply props={"name":"Subdivision"}   # 应用单个修改器
 bkit_edit target=对象 domain=transform verb=apply props={"scale":true}            # 应用缩放
 ~~~
 
-先 `transform.apply` 再倒角/实体化；应用后 `what="modifiers"` 里该条应消失。
+先 `transform.apply` 再倒角/实体化；应用后 `what="modifiers"` 里该条应消失，`what="get"` 的面数应变成求值后的数量。
 
 ## 判据
 
