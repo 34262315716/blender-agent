@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from typing import Any
 
@@ -10,7 +11,7 @@ import bpy
 from bkit import domains, domains_mesh_editing, plan, session, txn
 from bkit.assembly import Assembly
 from bkit.executor import Executor
-from bkit.protocol import CommandError
+from bkit.protocol import MAX_FRAME, CommandError
 
 VERSION = "0.1.0"
 
@@ -116,6 +117,31 @@ def cmd_catalog(args: dict) -> dict:
 
 def cmd_query(args: dict) -> dict:
     """Read-only lookups. Never mutates the scene."""
+    if "queries" not in args:
+        return _query_one(args, {})
+    items = args["queries"]
+    if len(args) != 1 or not isinstance(items, list) or not 1 <= len(items) <= 32:
+        raise CommandError("E_BAD_ARGS", "pass only queries, a list of 1..32 single queries")
+    if any(not isinstance(item, dict) or "queries" in item for item in items):
+        raise CommandError("E_BAD_ARGS", "queries must be objects and cannot nest")
+    cache = {}
+    results = []
+    # Leave room for the transport envelope. Stop before accumulating many
+    # individually valid but collectively oversized connected-component lists.
+    remaining = MAX_FRAME - 4096
+    for index, item in enumerate(items):
+        try:
+            result = _query_one(item, cache)
+        except CommandError as exc:
+            raise CommandError(exc.code, f"queries[{index}]: {exc.message}") from exc
+        remaining -= len(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+        if remaining < 0:
+            raise CommandError("E_LIMIT", f"queries[{index}] exceeds batch response budget, split the batch")
+        results.append(result)
+    return {"results": results}
+
+
+def _query_one(args: dict, cache: dict) -> dict:
     target = args.get("target")
     what = args.get("what")
     if target == "scene" and what == "list":
@@ -124,8 +150,10 @@ def cmd_query(args: dict) -> dict:
         return cmd_object_get({"name": args.get("name")})
     if target == "object" and what == "bounds":
         name = args.get("name")
+        if "assembly" not in cache:
+            cache["assembly"] = Assembly()
         return {"name": name, "what": what, "space": "WORLD", "evaluated": True,
-                **Assembly().bounds(name)}
+                **cache["assembly"].bounds(name)}
     if target == "object" and what == "modifiers":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -139,15 +167,13 @@ def cmd_query(args: dict) -> dict:
             ],
         }
     if target == "object" and what in ("neighbors", "loops", "connected", "path"):
-        # Topology adjacency: one bmesh-free graph is built per call, so a
-        # 100k-face mesh is scanned once instead of once per element.
         name = args.get("name")
         if not isinstance(name, str) or not name:
             raise CommandError("E_BAD_ARGS", "name is required")
-        props = args.get("props") or {}
+        props = args.get("props", {})
         if not isinstance(props, dict):
             raise CommandError("E_BAD_ARGS", "props must be an object")
-        return domains_mesh_editing.query(_object(name), what, props)
+        return domains_mesh_editing.query(_object(name), what, props, cache)
     if target == "object" and what == "geometry":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -284,6 +310,7 @@ def cmd_verify(args: dict) -> dict:
     if tolerance < 0:
         raise CommandError("E_BAD_ARGS", "tolerance must be non-negative")
     assembly = None
+    scene_names = None
     results = []
     for index, check in enumerate(checks):
         if not isinstance(check, dict):
@@ -301,8 +328,9 @@ def cmd_verify(args: dict) -> dict:
                 actual = len(bpy.context.scene.objects)
                 entry.update(status="pass" if actual == expected else "fail", expected=expected, actual=actual)
             elif kind == "exists":
-                obj = bpy.data.objects.get(target)
-                exists = obj is not None and obj in bpy.context.scene.objects[:]
+                if scene_names is None:
+                    scene_names = {obj.name for obj in bpy.context.scene.objects}
+                exists = isinstance(target, str) and target in scene_names
                 entry.update(status="pass" if exists else "fail",
                              expected="object in active scene", actual=exists)
             elif kind == "modifier":

@@ -3407,7 +3407,9 @@ def catalog(domain: str = "", verb: str = "") -> dict:
     schema = data["verbs"].get(verb)
     if schema is None:
         raise CommandError("E_BAD_ARGS", f"{domain} has no verb {verb!r}")
-    return {"domain": domain, "verb": verb, "props": schema, **extras}
+    from bkit.catalog_help import describe
+    return {"domain": domain, "verb": verb, "props": schema, **extras,
+            **describe(domain, verb, data)}
 
 
 def validate(target: str, domain: str, verb: str, props: dict,

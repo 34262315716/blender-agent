@@ -853,19 +853,21 @@ def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> 
     return result
 
 
-def query(obj: Any, what: str, props: dict) -> dict:
+def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
     mesh = _mesh(obj)
-    topology = Topology(mesh)
+    # Keep at most one graph, including for linked duplicates. Never retain
+    # Blender data across commands, where a user may have changed the mesh.
+    topology = cache.get("topology") if cache is not None else None
+    if topology is None or topology.mesh != mesh:
+        topology = Topology(mesh)
+        if cache is not None:
+            cache["topology"] = topology
     if what == "neighbors":
         return _neighbors(topology, props)
     if what == "loops":
         edge = _single_index(props.get("edge"), topology.edge_count, "edge")
         loop = _edge_loop(topology, edge)
-        verts: list[int] = []
-        for edge_index in loop:
-            for vertex in topology.edge_verts[edge_index]:
-                if vertex not in verts:
-                    verts.append(vertex)
+        verts = list(dict.fromkeys(v for edge in loop for v in topology.edge_verts[edge]))
         return {"edge": edge, "loop": loop, "edges": loop, "verts": verts,
                 "length": len(loop)}
     if what == "connected":

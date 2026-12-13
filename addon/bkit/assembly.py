@@ -19,6 +19,12 @@ _BLOCK = 512  # overlap() materializes all hits for a tree pair at once.
 def _trees(mesh, points):
     from mathutils.bvhtree import BVHTree
 
+    def block():
+        coords = [points[i] for i in indices]
+        low = tuple(map(min, zip(*coords)))
+        high = tuple(map(max, zip(*coords)))
+        return BVHTree.FromPolygons(coords, triangles, all_triangles=True), faces, low, high
+
     # Use Blender's evaluated tessellation even for non-planar n-gons.
     # Compact the vertex indices so each tree owns only its block's points.
     indices, triangles, faces = {}, [], []
@@ -26,12 +32,10 @@ def _trees(mesh, points):
         triangles.append(tuple(indices.setdefault(i, len(indices)) for i in tri.vertices))
         faces.append(tri.polygon_index)
         if len(faces) == _BLOCK:
-            yield BVHTree.FromPolygons([points[i] for i in indices], triangles,
-                                       all_triangles=True), faces
+            yield block()
             indices, triangles, faces = {}, [], []
     if faces:
-        yield BVHTree.FromPolygons([points[i] for i in indices], triangles,
-                                   all_triangles=True), faces
+        yield block()
 
 
 class Assembly:
@@ -41,6 +45,7 @@ class Assembly:
         self._graph = bpy.context.evaluated_depsgraph_get()
         self._geometry = {}
         self._trees = {}
+        self._overlaps = {}
         self._vertices = 0
         self._triangles = 0
 
@@ -101,15 +106,29 @@ class Assembly:
             raise CommandError("E_BAD_ARGS", "surface overlap requires faces on both meshes")
         if any(high[i] < other_low[i] or other_high[i] < low[i] for i in range(3)):
             return {"overlap": False, "face_pairs": 0, "samples": []}
-        if len(first.loop_triangles) * len(second.loop_triangles) > _MAX_COMBINATIONS:
-            raise CommandError("E_LIMIT", f"mesh pair exceeds {_MAX_COMBINATIONS} triangle combinations")
-
+        key = (name, other)
+        if key in self._overlaps:
+            return self._overlaps[key]
+        # Charge only blocks with overlapping world bounds. Plan the full
+        # cost before materializing any pairs, including for dense meshes.
+        left, right = self._blocks(name), self._blocks(other)
+        candidates = []
+        cost = 0
+        for tree, faces, lo, hi in left:
+            for other_tree, other_faces, lo2, hi2 in right:
+                if any(hi[i] < lo2[i] or hi2[i] < lo[i] for i in range(3)):
+                    continue
+                cost += len(faces) * len(other_faces)
+                if cost > _MAX_COMBINATIONS:
+                    raise CommandError("E_LIMIT", f"mesh pair exceeds {_MAX_COMBINATIONS} candidate triangle combinations")
+                candidates.append((tree, faces, other_tree, other_faces))
         pairs = set()
-        for tree, faces in self._blocks(name):
-            for other_tree, other_faces in self._blocks(other):
-                for i, j in tree.overlap(other_tree):
-                    pairs.add((faces[i], other_faces[j]))
-                    if len(pairs) > _MAX_FACE_PAIRS:
-                        raise CommandError("E_LIMIT", f"overlap exceeds {_MAX_FACE_PAIRS} face pairs")
-        return {"overlap": bool(pairs), "face_pairs": len(pairs),
-                "samples": [list(pair) for pair in sorted(pairs)[:8]]}
+        for tree, faces, other_tree, other_faces in candidates:
+            for i, j in tree.overlap(other_tree):
+                pairs.add((faces[i], other_faces[j]))
+                if len(pairs) > _MAX_FACE_PAIRS:
+                    raise CommandError("E_LIMIT", f"overlap exceeds {_MAX_FACE_PAIRS} face pairs")
+        result = {"overlap": bool(pairs), "face_pairs": len(pairs),
+                  "samples": [list(pair) for pair in sorted(pairs)[:8]]}
+        self._overlaps[key] = result
+        return result

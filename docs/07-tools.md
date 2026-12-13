@@ -51,6 +51,30 @@
 
 `scene.list` 和 `object.geometry` 都按 `limit` / `offset` 分页。`scene.list` 返回 `offset` 和 `next_offset`（最后一页为 `null`）；`object.geometry` 用单一游标跨面与边，翻页拼接与一次读完一致，末页之后返回空集。
 
+### 查参数和批量读取
+
+`bkit_catalog` 同时指定 `domain` 和 `verb` 时保留 `props` 类型表，增加 `label`、`target_kind` 和 `parameters`。每个参数按已知信息提供 `description`、`enum`、`default`、`required`。缺少 `default` 或 `required` 时不能据此推断默认值或可选性。部分参数依赖其他参数，例如 `transform.snap` 在 `VERTEX` 和 `SURFACE` 模式需要 `to`，`space` 默认 `LOCAL`。按世界轴吸附时显式传 `WORLD`。
+
+有 `example` 时，它是 `bkit_edit` 的参数对象。替换对象名、索引和文件路径后使用。`material.assign` 会追加材质槽，已有的活动槽会保持原位。
+
+一次读取多个结果时，单独传 `queries` 数组。以下四项只需一次往返。
+
+```json
+{
+  "name": "bkit_query",
+  "arguments": {
+    "queries": [
+      {"target": "scene", "what": "list", "limit": 10},
+      {"target": "object", "name": "Cube", "what": "bounds"},
+      {"target": "object", "name": "Cube", "what": "neighbors", "props": {"index": 0}},
+      {"target": "object", "name": "Cube", "what": "path", "props": {"from": 0, "to": 4}}
+    ]
+  }
+}
+```
+
+每批 1–32 项，返回 `results`，顺序和单查结果结构保持一致。禁止嵌套。一项出错时整批失败，错误信息用 `queries[下标]` 标明位置，下标从 0 开始。总响应接近 8 MiB 时返回 `E_LIMIT`，此时拆批或缩小分页。将同一网格的拓扑查询排在一起，切换网格会替换邻接图。包围盒和邻接图都只在这次读取中复用。
+
 以下示例预检一个对象的创建和倒角。确认预检通过后，保持 `steps` 不变，将 `dry_run` 改为 `false` 才会修改场景。再次执行同一批会遇到对象重名。
 
 ```json
@@ -103,7 +127,7 @@
 
 `surface_overlap` 用世界空间 BVH 检查三角面。`face_pairs` 按求值网格的多边形索引对去重，`samples` 最多返回 8 对。索引只用于定位，不能直接用于原网格编辑。完全包含的物体也可能没有表面交点。该判据不测实体重叠体积、最短距离或共面贴合。
 
-单次请求累计最多 50 万个顶点、50 万个用于构树的三角形。包围盒未分离时，每对网格的三角形数乘积上限为 6400 万，最多记录 25 万个相交面索引对。`E_LIMIT` 表示本次没有得出结论。可将多个检查拆开请求，单对超限时需另行检查。
+单次请求累计最多 50 万个顶点、50 万个用于构树的三角形。`surface_overlap` 先排除世界包围盒分离的对象和三角形分块，再用 BVH 检测。每对网格剩余候选三角形组合上限为 6400 万，最多记录 25 万个相交面索引对。同一次验收中，重复检查同一顺序的对象对会复用检测结果，分别判断各自的 `expected`。`E_LIMIT` 表示本次没有得出结论。可将多个检查拆开请求，单对超限时需另行检查。
 
 ## see
 
@@ -352,7 +376,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.circle` | verts / radius | 把选中顶点**等分**排成正圆（不是保留原角度）；中心为顶点平均值 |
 | `meshx.loop_cut` | at / axis | 环切 |
 
-查询扩展（`bkit_query`）：`what=neighbors` / `loops` / `connected` / `path` 走 bmesh 建图；`what=geometry` 返回面中心/法线/面积、边长。**10 万面实测**：connected 0.505s / neighbors 0.399s / path 0.425s / loops 0.379s。
+`neighbors`、`loops`、`connected` 和 `path` 从原始网格建立邻接图。`geometry` 返回面中心、法线、面积与边长。用 [批量查询实测脚本](../tests/blender_batch_check.py) 在 99,856 个四边面的网格上比较四项拓扑查询，Blender 5.3.0 单次实测从分开调用的 1.586 秒降到批量的 0.489 秒。计时在插件命令层完成，不含 MCP 传输。
 
 > **MCP 客户端契约陷阱**：能力实现后若 `client/bkit_mcp.py` 里 `bkit_query` 的 `what` 枚举没同步放行，新查询调不到——能力有了等于白做。加动词时务必同步检查 client schema。
 

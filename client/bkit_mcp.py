@@ -64,10 +64,20 @@ CONTENT_DIRS = {
     "workflow": Path(__file__).resolve().parent.parent / "workflows",
 }
 
+_QUERY_FIELDS = {
+    "target": {"type": "string", "enum": ["scene", "object"]},
+    "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
+                                        "geometry", "neighbors", "loops", "connected", "path"]},
+    "props": {"type": "object", "description": "neighbors uses element + index, loops uses edge, path uses from + to vertex indices."},
+    "name": {"type": "string", "description": "Required for object queries."},
+    "limit": {"type": "integer", "minimum": 1},
+    "offset": {"type": "integer", "minimum": 0},
+}
+
 TOOLS = [
     {
         "name": "bkit_catalog",
-        "description": "Query the domain table: call with no arguments for domains, with domain for its verbs, with domain+verb for the property schema.",
+        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for props, target guidance, parameter help and available enums, defaults and bkit_edit examples.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -78,19 +88,20 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene.list or object details, geometry and topology. Object bounds returns evaluated mesh min, max, size and center in world space. Pass topology options in props.",
+        "description": "Read scene.list or object details, geometry and topology. Bounds uses evaluated world coordinates. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
-                                                    "geometry", "neighbors", "loops", "connected", "path"]},
-                "props": {"type": "object"},
-                "name": {"type": "string"},
-                "limit": {"type": "integer"},
-                "offset": {"type": "integer"},
+                **_QUERY_FIELDS,
+                "queries": {
+                    "type": "array", "minItems": 1, "maxItems": 32,
+                    "items": {"type": "object", "properties": _QUERY_FIELDS,
+                              "required": ["target", "what"], "additionalProperties": False},
+                },
             },
-            "required": ["target", "what"],
+            "oneOf": [{"required": ["target", "what"], "not": {"required": ["queries"]}},
+                      {"required": ["queries"], "maxProperties": 1}],
+            "additionalProperties": False,
         },
     },
     {
