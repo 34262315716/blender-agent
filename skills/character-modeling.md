@@ -111,7 +111,7 @@ depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
 1. collection.create name=狐狸 → collection.assign object=狐狸头/身子/鼻子/眼睛/尾巴
 2. transform.apply scale=true（有任何非 1 缩放时）
 3. object.parent parent="狐狸头" parent_type="OBJECT" keep_transform=true   # 身子/配件挂到头下
-4. 空物体总控：object.create shape=empty → 全选 → 最后 parent 到空物体
+4. 空物体总控用 `object.create` 配合 `type="EMPTY"` 创建，再逐件设置父级。
 ~~~
 
 ## 判据
@@ -135,9 +135,7 @@ depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 参考图 empty（图片空物体） | 平面 + 贴图材质摆在正/侧视图位置 | 无法调「深度：前/不透明度」那种描图体验，只能把平面放模型后面 |
-| 顶点滑动（双击 G） | `mesh.transform` 直接给目标坐标 | 需要在边上滑动的场景只能算好落点 |
-| LoopTools 圆环 | 无；用 `mesh.inset` 近似 | 方孔变真圆**做不了** |
-| 对象可见性（隐藏参考图/配件） | `collection.set_visible`（集合级） | 单独隐藏一个对象**做不了**，只能给它换集合 |
+| 顶点滑动（双击 G） | 已知边端点时计算位移，再用 `mesh.transform` | 当前不支持直接按沿边比例滑动 |
+| 按 X 坐标筛选半边顶点 | 用已知的原始顶点坐标计算索引 | 修改拓扑后需重新确认索引，不能沿用旧列表 |
 
-原缺口里「应用修改器 / 应用缩放 / 父子级 / 删除元素」**均已补**，直接用上面命令。
+参考图用 `object.empty_image`，单独隐藏用 `object.set_visible`，圆环化用 `mesh.circle`。

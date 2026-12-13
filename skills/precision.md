@@ -26,7 +26,7 @@ tools: bkit_query bkit_edit bkit_verify bkit_see
 
 - 关键尺寸用 `bkit_verify` 复测，差值在容差内
 - 倒角/布尔之后 `bkit_query object.modifiers` 能读回，说明是非破坏的
-- 视觉上 `bkit_see` 确认没有穿模、没有破面
+- 用 `bkit_verify` 的 `surface_overlap` 检查零件对，`ground_gap` 检查水平基准面间隙。测 0.5 毫米时明确给出更小的容差，再用 `bkit_see` 检查破面
 
 ## 禁止
 

@@ -2,7 +2,7 @@
 
 让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
-> 2026-12-13 · **41 个域 / 664 个单元测试 / 11 个 MCP 工具**。本次修复和复测范围见 [变更日志](CHANGELOG.md)。多窗口选择、事务和文件保存规则见 [工具说明](docs/07-tools.md)。
+> 2026-12-13 · **41 个域 / 668 个单元测试 / 11 个 MCP 工具**。本次修复和复测范围见 [变更日志](CHANGELOG.md)。世界空间边界、间隙和相交检测示例见 [装配测量](docs/07-tools.md#装配测量)。
 
 ## 为什么重造
 
@@ -25,6 +25,7 @@ addon/bkit/           Blender 侧（安装为 add-on）
   commands.py         命令分发、查询、验收与预览
   txn.py              事务预检与撤销
   session.py          插件未保存标记与延迟重载
+  assembly.py         世界空间边界和网格表面相交检测
   instances.py        Blender 实例登记
   protocol.py         4 字节长度前缀 + JSON
 client/bkit_client.py 外部客户端与 CLI
@@ -84,6 +85,7 @@ E2E_MISS False E_NOT_FOUND
 - [07 工具说明](docs/07-tools.md) 包含当前 MCP 调用示例、参数和错误处理。
 - [08 分流](docs/08-triage.md)：真问题 vs 伪问题
 - [09 建模能力记录](docs/09-todo-gaps.md) 记录建模动词、真机结果和能力边界。
+- [10 能力缺口](docs/10-capability-review.md) 按建模任务梳理后续功能与验收方法。
 
 ## 许可
 

@@ -74,8 +74,34 @@
 | `location` | `target`, `expected` | 位置在容差内 |
 | `count` | `expected` | 场景对象数 |
 | `material` | `target` | 至少一个材质槽 |
+| `ground_gap` | `target`，可选 `plane_z`、`expected`、`tolerance` | 最低点世界 Z 减水平基准面的 Z，负值代表沉底。基准和预期间隙默认均为 0 |
+| `surface_overlap` | `target`、`other`，可选布尔值 `expected` | 比较两个不同网格的表面，默认期望没有相交 |
 
-返回 `{"passed": bool, "results": [...]}`，每条带 `status`（pass/fail/skipped）、`expected`、`actual`、`delta`。
+返回 `{"passed": bool, "results": [...]}`。每条有 `status`（pass/fail/skipped），测量成功后给出 `expected`、`actual`，数值判据另有 `delta`。判断是否合格请读 `passed`。某项测量出错时该项为 `fail`，带 `code`，其余项目继续执行。
+
+### 装配测量
+
+`bkit_query` 以 `target="object"`、`what="bounds"` 和 `name` 查询当前场景与视图层内的网格。结果包含世界坐标下的 `min`、`max`、`center` 和沿世界轴的 `size`。计算使用当前帧求值后的顶点，包含父级变换和已生效的修改器。测量前退出网格编辑模式。
+
+下例假设每个 Blender 单位为 1 米，支撑面在 Z=0.75。要求底脚高出支撑面 0.5 毫米，允许误差 0.05 毫米，同时检查它与台面的表面是否相交。
+
+```json
+{
+  "name": "bkit_verify",
+  "arguments": {
+    "checks": [
+      {"kind": "ground_gap", "target": "Foot", "plane_z": 0.75, "expected": 0.0005, "tolerance": 0.00005},
+      {"kind": "surface_overlap", "target": "Foot", "other": "TableTop"}
+    ]
+  }
+}
+```
+
+`ground_gap` 的 `actual` 是有符号间隙，`delta` 是实测减预期。单项 `tolerance` 优先，其次使用请求级容差，默认 0.001。测量只检查高度，不能证明零件位于桌板范围内或受到了支撑。
+
+`surface_overlap` 用世界空间 BVH 检查三角面。`face_pairs` 按求值网格的多边形索引对去重，`samples` 最多返回 8 对。索引只用于定位，不能直接用于原网格编辑。完全包含的物体也可能没有表面交点。该判据不测实体重叠体积、最短距离或共面贴合。
+
+单次请求累计最多 50 万个顶点、50 万个用于构树的三角形。包围盒未分离时，每对网格的三角形数乘积上限为 6400 万，最多记录 25 万个相交面索引对。`E_LIMIT` 表示本次没有得出结论。可将多个检查拆开请求，单对超限时需另行检查。
 
 ## see
 

@@ -13,10 +13,10 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 | 工具 | 作用 |
 |---|---|
 | `bkit_catalog` | 查域 / 动词 / 参数 schema（别凭记忆猜参数） |
-| `bkit_query` | 只读查询：场景、对象、修改器、拓扑邻接、面几何 |
+| `bkit_query` | 读取场景、对象、修改器、拓扑邻接、面几何和世界空间边界 `bounds` |
 | `bkit_edit` | 一个对象 × 一个动词 |
 | `bkit_txn` | 每批最多 32 步，默认预检，`dry_run=false` 才执行 |
-| `bkit_verify` | 确定性验收：exists / modifier / dimension / location / count / material |
+| `bkit_verify` | exists / modifier / dimension / location / count / material / ground_gap / surface_overlap |
 | `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径） |
 | `bkit_instances` / `bkit_use` | 多个 Blender 窗口时选目标 |
 | `bkit_skill` / `bkit_content` | 读取分卡、命令集、角色或工作流 |

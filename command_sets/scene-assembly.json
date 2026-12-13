@@ -16,8 +16,9 @@
     {
       "id": "place",
       "name": "落位",
-      "prompt": "按真实尺寸与相对关系摆放：一次一个对象用 transform.set，落位后 bkit_verify 查 location 与 dimensions。所有对象先落地（z 与支撑面对齐），再做层级调整。",
+      "prompt": "逐件用 transform.set 摆放。通过 bkit_query 的 object.bounds 读取世界空间最低点，对水平面用 bkit_verify 的 ground_gap 检查间隙。父级和修改器调整结束后复测。",
       "tools": [
+        "bkit_query",
         "bkit_edit",
         "bkit_verify"
       ]
@@ -25,7 +26,7 @@
     {
       "id": "assembly-check",
       "name": "装配检查",
-      "prompt": "检查穿插、浮空、错位：bkit_verify 查 z 值与尺寸，bkit_see 从正面/侧面/顶面渲图。发现穿插就移开或改尺寸，不要靠「看着差不多」放过。工坊实测过目测 31 个物件产生 47 处相交。",
+      "prompt": "按装配关系列出零件对。用 bkit_verify 的 surface_overlap 检查各对网格表面，ground_gap 核对水平间隙，按规格明确给出 tolerance。用 bkit_see 辅助定位，单独核实包裹和悬空情况。记录未能测量的零件，调整后重新验收。",
       "tools": [
         "bkit_verify",
         "bkit_see"

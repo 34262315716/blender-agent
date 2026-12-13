@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import bpy
 
 from bkit import domains, domains_mesh_editing, plan, session, txn
+from bkit.assembly import Assembly
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -110,6 +112,10 @@ def cmd_query(args: dict) -> dict:
         return cmd_scene_list(args)
     if target == "object" and what == "get":
         return cmd_object_get({"name": args.get("name")})
+    if target == "object" and what == "bounds":
+        name = args.get("name")
+        return {"name": name, "what": what, "space": "WORLD", "evaluated": True,
+                **Assembly().bounds(name)}
     if target == "object" and what == "modifiers":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -219,7 +225,44 @@ def _vec3_close(actual: Any, expected: Any, tolerance: float) -> tuple[bool, lis
     return all(abs(d) <= tolerance for d in diff), diff
 
 
-CHECKS = ("exists", "modifier", "dimension", "location", "count", "material")
+CHECKS = ("exists", "modifier", "dimension", "location", "count", "material",
+          "ground_gap", "surface_overlap")
+
+
+def _distance(value, field):
+    if type(value) not in (int, float):
+        raise CommandError("E_BAD_ARGS", f"{field} must be a finite number")
+    try:
+        if math.isfinite(value):
+            return float(value)
+    except OverflowError:
+        pass
+    raise CommandError("E_BAD_ARGS", f"{field} must be a finite number")
+
+
+def _assembly_check(assembly, check, tolerance):
+    target = check.get("target")
+    if check["kind"] == "surface_overlap":
+        expected = check.get("expected", False)
+        if not isinstance(expected, bool):
+            raise CommandError("E_BAD_ARGS", "surface_overlap expected must be boolean")
+        other = check.get("other")
+        hit = assembly.surface_overlap(target, other)
+        actual = hit["overlap"]
+        return dict(status="pass" if actual == expected else "fail", other=other,
+                    expected=expected, actual=actual, face_pairs=hit["face_pairs"], samples=hit["samples"])
+    plane = _distance(check.get("plane_z", 0), "plane_z")
+    expected = _distance(check.get("expected", 0), "expected")
+    tol = _distance(check.get("tolerance", tolerance), "tolerance")
+    if tol < 0:
+        raise CommandError("E_BAD_ARGS", "tolerance must be non-negative")
+    bottom = assembly.bounds(target)["min"][2]
+    gap = bottom - plane
+    delta = gap - expected
+    if not math.isfinite(delta):
+        raise CommandError("E_BAD_ARGS", "gap difference is out of range")
+    return dict(status="pass" if abs(delta) <= tol else "fail", expected=expected,
+                actual=gap, delta=delta, bottom_z=bottom, plane_z=plane, tolerance=tol)
 
 
 def cmd_verify(args: dict) -> dict:
@@ -227,7 +270,10 @@ def cmd_verify(args: dict) -> dict:
     checks = args.get("checks")
     if not isinstance(checks, list) or not checks:
         raise CommandError("E_BAD_ARGS", "checks must be a non-empty list")
-    tolerance = float(args.get("tolerance", 1e-3))
+    tolerance = _distance(args.get("tolerance", 1e-3), "tolerance")
+    if tolerance < 0:
+        raise CommandError("E_BAD_ARGS", "tolerance must be non-negative")
+    assembly = None
     results = []
     for index, check in enumerate(checks):
         if not isinstance(check, dict):
@@ -236,7 +282,11 @@ def cmd_verify(args: dict) -> dict:
         target = check.get("target", "")
         entry = {"index": index, "kind": kind, "target": target}
         try:
-            if kind == "count":
+            if kind in ("ground_gap", "surface_overlap"):
+                if assembly is None:
+                    assembly = Assembly()
+                entry.update(_assembly_check(assembly, check, tolerance))
+            elif kind == "count":
                 expected = check.get("expected")
                 actual = len(bpy.context.scene.objects)
                 entry.update(status="pass" if actual == expected else "fail", expected=expected, actual=actual)
@@ -266,7 +316,7 @@ def cmd_verify(args: dict) -> dict:
                 entry.update(status="skipped", actual=f"unknown check kind {kind!r}",
                              allowed=list(CHECKS))
         except CommandError as exc:
-            entry.update(status="fail", actual=f"{exc.code}: {exc.message}")
+            entry.update(status="fail", code=exc.code, actual=f"{exc.code}: {exc.message}")
         results.append(entry)
     passed = all(item["status"] == "pass" for item in results)
     return {"passed": passed, "results": results}

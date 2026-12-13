@@ -36,7 +36,7 @@
       "role": "hard-surface-modeler",
       "command_set": "scene-assembly",
       "command": "assembly-check",
-      "done_when": "三视图无穿插、无浮空"
+      "done_when": "指定零件对的表面相交检查和水平间隙测量符合规格，已单独核对支撑范围与包含关系"
     },
     {
       "id": "review",

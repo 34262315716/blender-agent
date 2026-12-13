@@ -1,5 +1,13 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-13 · 装配测量
+
+- 新增 `bkit_query` 的 `object.bounds` 查询，可读取求值网格沿世界轴的边界、中心和尺寸。
+- `bkit_verify` 新增 `ground_gap` 和 `surface_overlap`，分别测量水平面间隙和两个网格的表面相交情况。验收判据从 6 项增至 8 项，MCP 工具仍为 11 个。
+- [装配测量示例](docs/07-tools.md#装配测量) 说明坐标、容差和包含关系的限制。[能力核对](docs/10-capability-review.md) 列出待补功能。
+
+668 项单测通过。[装配回归脚本](tests/blender_assembly_check.py) 在 Blender 5.1.2 和 5.3.0 各执行两次。首次在工厂场景建立样例并保存，第二次使用独立进程重开文件，两轮结果一致。
+
 ## 未发布 · 2026-12-13 · Blender 协作可靠性
 
 本轮基于 `feat/bkit-full` 的 `a7ce0b5`。插件和桥接协议的版本号仍为 `0.1.0`。使用这批改动时，客户端与 Blender 加载的 `addon/bkit` 应来自同一份代码。

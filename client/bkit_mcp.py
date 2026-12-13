@@ -78,12 +78,12 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene.list or object details, geometry and topology. Pass topology options in props.",
+        "description": "Read scene.list or object details, geometry and topology. Object bounds returns evaluated mesh min, max, size and center in world space. Pass topology options in props.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges",
+                "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
                                                     "geometry", "neighbors", "loops", "connected", "path"]},
                 "props": {"type": "object"},
                 "name": {"type": "string"},
@@ -121,12 +121,25 @@ TOOLS = [
     },
     {
         "name": "bkit_verify",
-        "description": "Deterministic acceptance checks: exists, modifier, dimension, location, count, material.",
+        "description": "Check scene and mesh properties. ground_gap measures world minimum Z minus plane_z in Blender units. surface_overlap checks two evaluated mesh surfaces and defaults to expecting no intersection. Enclosed volumes may have disjoint surfaces. Inspect result.passed.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "checks": {"type": "array", "items": {"type": "object"}},
-                "tolerance": {"type": "number"},
+                "checks": {"type": "array", "minItems": 1, "items": {
+                    "type": "object",
+                    "required": ["kind"],
+                    "properties": {
+                        "kind": {"type": "string", "enum": ["exists", "modifier", "dimension", "location",
+                                                           "count", "material", "ground_gap", "surface_overlap"]},
+                        "target": {"type": "string", "description": "Object name, except for count."},
+                        "name": {"type": "string", "description": "Modifier name."},
+                        "other": {"type": "string", "description": "Second mesh for surface_overlap."},
+                        "expected": {"description": "Count, XYZ vector, signed ground gap (default 0), or surface overlap boolean (default false)."},
+                        "plane_z": {"type": "number", "default": 0},
+                        "tolerance": {"type": "number", "minimum": 0, "description": "Override for ground_gap."},
+                    },
+                }},
+                "tolerance": {"type": "number", "minimum": 0, "default": 0.001},
             },
             "required": ["checks"],
         },
