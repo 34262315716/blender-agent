@@ -832,19 +832,24 @@ def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> 
     result = {"name": _mesh_name(obj), "what": what, "total": total,
               "offset": offset}
     remaining = max(0, int(limit))
+    # One cursor over faces-then-edges. Resetting it to 0 at the section
+    # boundary restarted the edge page and re-served elements the caller had
+    # already read; a cursor past the end must yield empty pages.
+    cursor = int(offset)
     for name in names:
         collection = collections[name]
         items = []
-        for index in range(offset, min(offset + remaining, len(collection))):
-            if name == "faces":
-                items.append(_face_geometry(mesh, index))
-            else:
-                items.append(_edge_geometry(mesh, index))
-            remaining -= 1
-            if remaining <= 0:
-                break
+        start = max(0, cursor)
+        if remaining > 0 and start < len(collection):
+            end = min(start + remaining, len(collection))
+            for index in range(start, end):
+                if name == "faces":
+                    items.append(_face_geometry(mesh, index))
+                else:
+                    items.append(_edge_geometry(mesh, index))
+            remaining -= end - start
         result[name] = items
-        offset = 0
+        cursor -= len(collection)
     return result
 
 

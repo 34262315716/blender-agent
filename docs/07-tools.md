@@ -49,6 +49,8 @@
 
 `bkit_query` 的 `what` 还支持 `faces`、`edges`、`neighbors`、`loops`、`connected`、`path`。拓扑查询参数放入 `props`。`scene.list` 的 `visible` 表示当前视图层的可见性。
 
+`scene.list` 和 `object.geometry` 都按 `limit` / `offset` 分页。`scene.list` 返回 `offset` 和 `next_offset`（最后一页为 `null`）；`object.geometry` 用单一游标跨面与边，翻页拼接与一次读完一致，末页之后返回空集。
+
 以下示例预检一个对象的创建和倒角。确认预检通过后，保持 `steps` 不变，将 `dry_run` 改为 `false` 才会修改场景。再次执行同一批会遇到对象重名。
 
 ```json
@@ -117,7 +119,7 @@
 
 | 域 | 动词 | props |
 | --- | --- | --- |
-| `transform` | `set` / `snap` | `location` / `rotation_euler` / `scale`（vec3）/ `mode`(GRID/CURSOR/VERTEX/SURFACE) / `to` / `axis`(ALL/X/Y/Z) / `grid_size` |
+| `transform` | `set` / `snap` | `location` / `rotation_euler` / `scale`（vec3）/ `mode`(GRID/CURSOR/VERTEX/SURFACE) / `to` / `axis`(ALL/X/Y/Z) / `grid_size` / `space`(LOCAL/WORLD，默认 LOCAL) |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
 | `object` | `create` / `rename` / `delete` / `duplicate` / `empty_image` / `set_visible` / `set_display` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` / `empty_display_type`+`empty_display_size` |
 | `mesh` | `extrude` / `bevel` / `inset` / `triangulate` / `spin` / `bisect` / `circle` / `transform` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) / `center`+`axis`+`steps`+`angle`（旋绕，angle 是度，steps ≤256）/ `plane_co`+`plane_no`+`clear_inner`+`clear_outer`（切分）/ `verts`+`radius`（圆环化）/ `matrix`+`center`+`falloff_radius`+`falloff_type`（衰减变换） |

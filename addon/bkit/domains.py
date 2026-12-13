@@ -15,7 +15,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
-from bkit import plan
+from bkit import plan, session
 from bkit.protocol import CommandError
 
 Vec3 = "vec3"
@@ -67,20 +67,58 @@ def _object(name: str) -> Any:
     return obj
 
 
+def _restore_props(target: Any, before: dict, applied: list[str]) -> list[str]:
+    """Undo the writes that already landed; return the keys still modified."""
+    residue = []
+    for key in reversed(applied):
+        try:
+            setattr(target, key, before[key])
+        except Exception:  # noqa: BLE001 - report, never mask the original error
+            residue.append(key)
+    return residue
+
+
 def _set_props(target: Any, props: dict, skip: set[str]) -> list[str]:
-    applied = []
-    for key, value in props.items():
-        if key in skip:
-            continue
+    """Apply every property or none of them.
+
+    Writing as we went used to leave a valid value applied when a later key
+    was rejected: the call reported failure while the datablock had already
+    changed. Check every key before the first write, snapshot the originals,
+    and restore them if a write still fails at runtime (an enum the RNA layer
+    refuses, a read-only property, a value out of the property's range).
+    """
+    settings = {key: value for key, value in props.items() if key not in skip}
+    # 1. Structural precheck: a missing key must not cost a partial write.
+    for key in settings:
         if not hasattr(target, key):
-            raise CommandError("E_BAD_ARGS", f"{type(target).__name__} has no property {key!r}")
+            raise CommandError("E_BAD_ARGS",
+                               f"{type(target).__name__} has no property {key!r}")
+    # 2. Snapshot the originals so a runtime rejection can be rolled back.
+    before = {}
+    for key in settings:
+        try:
+            before[key] = getattr(target, key)
+        except Exception:  # noqa: BLE001 - a proxy may refuse the read
+            before[key] = None
+    applied: list[str] = []
+    for key, value in settings.items():
         try:
             setattr(target, key, value)
         except (TypeError, ValueError, AttributeError) as exc:
             # A wrong enum/value used to surface as an opaque E_INTERNAL from
             # the socket layer; it is an argument error, so name it.
-            raise CommandError("E_BAD_ARGS",
-                               f"cannot set {type(target).__name__}.{key}: {exc}") from exc
+            residue = _restore_props(target, before, applied)
+            message = f"cannot set {type(target).__name__}.{key}: {exc}"
+            if residue:
+                # The rollback itself failed: say so instead of claiming the
+                # datablock is untouched, and mark the file unsaved.
+                session.mark_edited()
+                raise CommandError(
+                    "E_PARTIAL",
+                    message + f"; could not restore {residue} — the datablock is "
+                    "partially modified and the file is marked unsaved",
+                ) from exc
+            raise CommandError("E_BAD_ARGS", message) from exc
         applied.append(key)
     return applied
 
@@ -249,6 +287,7 @@ def _transform_bake(obj: Any, props: dict) -> dict:
 
 SNAP_MODES = ("GRID", "CURSOR", "VERTEX", "SURFACE")
 SNAP_AXES = ("ALL", "X", "Y", "Z")
+SNAP_SPACES = ("LOCAL", "WORLD")
 
 
 def _snap_evaluated(obj: Any) -> Any:
@@ -294,36 +333,129 @@ def _snap_nearest_vertex(reference: Any, origin_world: Vector) -> Vector:
     return best
 
 
+def _dot(a: Any, b: Any) -> float:
+    return float(a[0]) * float(b[0]) + float(a[1]) * float(b[1]) + float(a[2]) * float(b[2])
+
+
+def _closest_on_triangle(point: Any, a: Any, b: Any, c: Any) -> list[float]:
+    """Barycentric nearest point on a triangle (Ericson, Real-Time Collision Detection)."""
+    ab = [float(b[i]) - float(a[i]) for i in range(3)]
+    ac = [float(c[i]) - float(a[i]) for i in range(3)]
+    ap = [float(point[i]) - float(a[i]) for i in range(3)]
+    d1, d2 = _dot(ab, ap), _dot(ac, ap)
+    if d1 <= 0.0 and d2 <= 0.0:
+        return [float(a[i]) for i in range(3)]
+    bp = [float(point[i]) - float(b[i]) for i in range(3)]
+    d3, d4 = _dot(ab, bp), _dot(ac, bp)
+    if d3 >= 0.0 and d4 <= d3:
+        return [float(b[i]) for i in range(3)]
+    vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        span = d1 - d3
+        v = d1 / span if span else 0.0
+        return [float(a[i]) + ab[i] * v for i in range(3)]
+    cp = [float(point[i]) - float(c[i]) for i in range(3)]
+    d5, d6 = _dot(ab, cp), _dot(ac, cp)
+    if d6 >= 0.0 and d5 <= d6:
+        return [float(c[i]) for i in range(3)]
+    vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        span = d2 - d6
+        w = d2 / span if span else 0.0
+        return [float(a[i]) + ac[i] * w for i in range(3)]
+    va = d3 * d6 - d5 * d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        span = (d4 - d3) + (d5 - d6)
+        w = (d4 - d3) / span if span else 0.0
+        return [float(b[i]) + (float(c[i]) - float(b[i])) * w for i in range(3)]
+    total = va + vb + vc
+    if not total:
+        return [float(a[i]) for i in range(3)]
+    v, w = vb / total, vc / total
+    return [float(a[i]) + ab[i] * v + ac[i] * w for i in range(3)]
+
+
+def _nearest_on_faces(vertices: list, faces: list, point: Any) -> list[float] | None:
+    """Exact nearest point by walking every triangle; the portable fallback."""
+    best = None
+    best_distance = None
+    for face in faces:
+        if len(face) < 3:
+            continue
+        first = vertices[face[0]]
+        for corner in range(1, len(face) - 1):
+            candidate = _closest_on_triangle(point, first, vertices[face[corner]],
+                                             vertices[face[corner + 1]])
+            distance = sum((candidate[axis] - float(point[axis])) ** 2 for axis in range(3))
+            if best_distance is None or distance < best_distance:
+                best, best_distance = candidate, distance
+    return best
+
+
+def _nearest_on_surface(vertices: list, faces: list, point: Any) -> list[float] | None:
+    """Nearest point on a world-space surface; BVH when mathutils is present."""
+    try:
+        from mathutils.bvhtree import BVHTree  # absent under the test fakes
+    except ImportError:
+        BVHTree = None
+    if BVHTree is not None:
+        try:
+            tree = BVHTree.FromPolygons([tuple(float(v) for v in vertex) for vertex in vertices],
+                                        [tuple(face) for face in faces], all_triangles=False)
+            location, _normal, _index, _distance = tree.find_nearest(
+                Vector([float(point[axis]) for axis in range(3)]))
+        except Exception:  # noqa: BLE001 - a degenerate mesh falls back to the walk
+            location = None
+        if location is not None:
+            return [float(location[axis]) for axis in range(3)]
+    return _nearest_on_faces(vertices, faces, point)
+
+
 def _snap_surface_point(reference: Any, origin_world: Vector) -> Vector:
+    """Nearest surface point in world space, on the evaluated mesh.
+
+    closest_point_on_mesh answers in the object's local space, so a
+    non-uniform scale skews the result: the local nearest point is not the
+    world nearest point. Rebuild the surface in world space and search there.
+    """
     source = _snap_evaluated(reference)
-    probe = getattr(source, "closest_point_on_mesh", None)
-    if not callable(probe):
+    mesh = getattr(source, "data", None)
+    vertices = getattr(mesh, "vertices", None)
+    polygons = getattr(mesh, "polygons", None)
+    if not vertices or not polygons:
         raise CommandError(
             "E_BAD_ARGS",
             f"snap mode SURFACE needs a mesh; {reference.name!r} has no surface")
     matrix = source.matrix_world
-    try:
-        found = probe(matrix.inverted() @ origin_world)
-    except Exception as exc:  # noqa: BLE001 - empty meshes raise on some versions
-        raise CommandError(
-            "E_BAD_ARGS",
-            f"snap mode SURFACE found no surface on {reference.name!r} ({exc})") from exc
-    if not found or not found[0]:
+    world_vertices = [matrix @ Vector(vertex.co) for vertex in vertices]
+    faces = [tuple(int(index) for index in polygon.vertices) for polygon in polygons]
+    found = _nearest_on_surface(world_vertices, faces, origin_world)
+    if found is None:
         raise CommandError("E_BAD_ARGS",
                            f"snap mode SURFACE found no surface on {reference.name!r}")
-    return matrix @ Vector(found[1])
+    return Vector(found)
 
 
 def _transform_snap(obj: Any, props: dict) -> dict:
-    """Move an object origin onto a grid point, the cursor, a vertex or a surface."""
+    """Move an object origin onto a grid point, the cursor, a vertex or a surface.
+
+    space picks the frame the axis limit is applied in. LOCAL (the default and
+    the historical behaviour) limits the parent-space location component;
+    WORLD limits the world-space component, which is what a rotated parent
+    needs. The reply always names the frame so a caller never has to guess.
+    """
     mode = str(props.get("mode", "GRID")).upper()
     axis = str(props.get("axis", "ALL")).upper()
+    space = str(props.get("space", "LOCAL")).upper()
     if mode not in SNAP_MODES:
         raise CommandError("E_BAD_ARGS",
                            f"unknown snap mode {mode!r}; expected one of {list(SNAP_MODES)}")
     if axis not in SNAP_AXES:
         raise CommandError("E_BAD_ARGS",
                            f"unknown snap axis {axis!r}; expected one of {list(SNAP_AXES)}")
+    if space not in SNAP_SPACES:
+        raise CommandError("E_BAD_ARGS",
+                           f"unknown snap space {space!r}; expected one of {list(SNAP_SPACES)}")
     grid_size = float(props.get("grid_size", 1.0))
     # isfinite matters: 1e309 parses to inf, and floor(value / inf) yields NaN.
     if not math.isfinite(grid_size) or not grid_size > 0.0:
@@ -332,12 +464,20 @@ def _transform_snap(obj: Any, props: dict) -> dict:
             f"grid_size must be a positive finite number, got {grid_size!r}")
     bpy.context.view_layer.update()
     before = [float(value) for value in obj.location]
+    before_world = [float(value) for value in obj.matrix_world.translation]
+    target_world: list[float] | None = None
+    target_local: list[float] | None = None
     if mode == "GRID":
-        point = [math.floor(value / grid_size + 0.5) * grid_size for value in before]
         reference = mode
+        if space == "WORLD":
+            target_world = [math.floor(value / grid_size + 0.5) * grid_size
+                            for value in before_world]
+        else:
+            target_local = [math.floor(value / grid_size + 0.5) * grid_size
+                            for value in before]
     elif mode == "CURSOR":
         cursor = bpy.context.scene.cursor.location
-        point = _snap_origin_local(obj, Vector([float(cursor[i]) for i in range(3)]))
+        target_world = [float(cursor[i]) for i in range(3)]
         reference = mode
     else:
         name = props.get("to")
@@ -346,24 +486,39 @@ def _transform_snap(obj: Any, props: dict) -> dict:
         target = bpy.data.objects.get(name)
         if target is None:
             raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
-        origin_world = obj.matrix_world.translation.copy()
+        origin_world = Vector(before_world)
         reference = target.name
         if mode == "VERTEX":
-            point = _snap_origin_local(obj, _snap_nearest_vertex(target, origin_world))
+            target_world = [float(value)
+                            for value in _snap_nearest_vertex(target, origin_world)]
         else:
-            point = _snap_origin_local(obj, _snap_surface_point(target, origin_world))
-    after = [float(value) for value in point]
-    if axis != "ALL":
-        index = SNAP_AXES.index(axis) - 1
+            target_world = [float(value)
+                            for value in _snap_surface_point(target, origin_world)]
+    index = SNAP_AXES.index(axis) - 1 if axis != "ALL" else None
+    if space == "WORLD":
+        if target_world is None:
+            target_world = [float(value) for value in obj.matrix_world @ Vector(target_local)]
+        after_world = list(before_world)
+        if index is None:
+            after_world = list(target_world)
+        else:
+            after_world[index] = target_world[index]
+        after = _snap_origin_local(obj, Vector(after_world))
+    else:
+        if target_local is None:
+            target_local = _snap_origin_local(obj, Vector(target_world))
         after = list(before)
-        after[index] = point[index]
+        if index is None:
+            after = list(target_local)
+        else:
+            after[index] = target_local[index]
     obj.location = after
     bpy.context.view_layer.update()
     after = [float(value) for value in obj.location]
     delta = [after[index] - before[index] for index in range(3)]
     return {"snapped": [obj.name, reference], "mode": mode, "axis": axis,
-            "before": {"location": before}, "after": {"location": after},
-            "delta": delta}
+            "space": space, "before": {"location": before},
+            "after": {"location": after}, "delta": delta}
 
 
 def _transform_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -543,8 +698,21 @@ def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 # --------------------------------------------------------------------- object
 
 
+SHAPE_NAMES = ("cube", "plane", "sphere", "cylinder", "empty")
+
+
+def _check_shape(shape: str) -> str:
+    """Reject an unknown shape before any datablock exists."""
+    if shape not in SHAPE_NAMES:
+        raise CommandError(
+            "E_BAD_ARGS",
+            f"unknown shape {shape!r}; use {'/'.join(SHAPE_NAMES)}")
+    return shape
+
+
 def _fill_shape(data: Any, shape: str, size: float) -> None:
     """Give a new mesh real geometry; bmesh only, no window context needed."""
+    _check_shape(shape)
     mesh = bmesh.new()
     try:
         if shape == "cube":
@@ -558,8 +726,6 @@ def _fill_shape(data: Any, shape: str, size: float) -> None:
                                   radius1=size / 2.0, radius2=size / 2.0, depth=size)
         elif shape == "empty":
             return
-        else:
-            raise CommandError("E_BAD_ARGS", f"unknown shape {shape!r}; use cube/plane/sphere/cylinder/empty")
         mesh.to_mesh(data)
     finally:
         mesh.free()
@@ -738,10 +904,16 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_NOT_FOUND", f"no collection named {collection_name!r}")
         data = None
         counts = None
+        shape = str(props.get("shape", "cube"))
+        size = float(props.get("size", 1.0))
+        if kind == "MESH" and payload is None:
+            # Validate the shape before allocating the mesh: an unknown shape
+            # used to leave an orphan mesh datablock behind the error.
+            _check_shape(shape)
         if kind == "MESH":
             data = bpy.data.meshes.new(target)
             if payload is None:
-                _fill_shape(data, str(props.get("shape", "cube")), float(props.get("size", 1.0)))
+                _fill_shape(data, shape, size)
             else:
                 verts, edges, faces = payload
                 data.from_pydata(verts, edges, faces)
@@ -2919,7 +3091,7 @@ DOMAINS: dict[str, dict] = {
         "verbs": {
             "set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3},
             "apply": {"scale": Bool, "rotation": Bool, "location": Bool},
-            "snap": {"mode": Str, "to": Str, "axis": Str, "grid_size": Float},
+            "snap": {"mode": Str, "to": Str, "axis": Str, "grid_size": Float, "space": Str},
         },
         "apply": _transform_apply,
     },

@@ -1,5 +1,31 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-13 · 已有功能复查
+
+本轮处理 [已有功能复查](../../产物/blender-agent审查-20261213/已有功能复查.md) 的 6 项发现，基准为 `codex/assembly-checks` 的 `14b65d9`。插件和桥接协议版本仍为 `0.1.0`。
+
+### 现有工作流需要注意的变化
+
+- `transform.snap` 新增 `space`（`LOCAL` / `WORLD`），默认 `LOCAL` 保持旧行为。回执始终返回 `space`，调用方不必猜坐标系。
+- `scene.list` 开始真正使用 `offset`，并返回 `next_offset`；最后一页为 `null`。
+- `object.geometry` 的分页改成一个连续游标，翻页拼接与一次读完一致，末页之后返回空集。
+- 修改器、约束等属性写入改为整批预校验：任何一项被拒绝时，先前写入的值会恢复；恢复失败返回 `E_PARTIAL` 并把文件标记为未保存。
+
+### 6 项修复与验证入口
+
+| 编号 | 改动后的行为 | 回归覆盖 |
+| --- | --- | --- |
+| 01 | 属性写入先校验全部参数，运行期失败恢复原值；恢复失败返回 `E_PARTIAL` 并标记未保存 | [属性写入](tests/test_reliability_round2.py)、[真机回归](tests/blender_review_round2.py) |
+| 02 | `object.geometry` 用单一游标跨面与边分页，末页之后返回空集 | 同上 |
+| 03 | `scene.list` 使用 `offset`，返回 `next_offset` | 同上 |
+| 04 | SURFACE 吸附在世界空间求最近点，使用求值后的网格；非均匀缩放和父级缩放都正确 | 同上 |
+| 05 | `transform.snap` 新增 `space`，默认 `LOCAL`；回执注明坐标系 | 同上 |
+| 06 | `object.create` 先校验形状再分配网格数据块，失败不留孤儿 | 同上 |
+
+### 验证记录
+
+684 项单测通过（新增 16 项）。[真机回归](tests/blender_review_round2.py) 在 Blender 5.1.2 无头进程输出 `REVIEW_ROUND2_OK`，覆盖六项。`blender_commands_check`、`blender_domains_check`、`blender_geometry_check`、`blender_p2_check`、`blender_reliability_check`、`blender_all_domains_check` 退出码均为 0。
+
 ## 未发布 · 2026-12-13 · 装配测量
 
 - 新增 `bkit_query` 的 `object.bounds` 查询，可读取求值网格沿世界轴的边界、中心和尺寸。

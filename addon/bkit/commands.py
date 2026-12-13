@@ -40,10 +40,17 @@ def cmd_ping(args: dict) -> dict:
 
 def cmd_scene_list(args: dict) -> dict:
     limit = args.get("limit", 200)
-    if not isinstance(limit, int) or limit <= 0:
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         raise CommandError("E_BAD_ARGS", "limit must be a positive integer")
+    offset = args.get("offset", 0)
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise CommandError("E_BAD_ARGS", "offset must be a non-negative integer")
+    scene = bpy.context.scene
+    total = len(scene.objects)
     objects = []
-    for obj in bpy.context.scene.objects[:limit]:
+    # Slicing the collection is what honours offset; the old code read
+    # objects[:limit] and returned page one for every offset.
+    for obj in scene.objects[offset:offset + limit]:
         objects.append({
             "name": obj.name,
             "type": obj.type,
@@ -51,7 +58,10 @@ def cmd_scene_list(args: dict) -> dict:
             "dimensions": list(obj.dimensions),
             "visible": obj.visible_get(),
         })
-    return {"scene": bpy.context.scene.name, "count": len(bpy.context.scene.objects), "objects": objects}
+    next_offset = offset + len(objects)
+    return {"scene": scene.name, "count": total, "offset": offset,
+            "objects": objects,
+            "next_offset": next_offset if next_offset < total else None}
 
 
 def cmd_object_get(args: dict) -> dict:
