@@ -77,7 +77,7 @@ _QUERY_FIELDS = {
 TOOLS = [
     {
         "name": "bkit_catalog",
-        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for props, target guidance, parameter help and available enums, defaults and bkit_edit examples.",
+        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for the props table, target kind, per-parameter help with enums and defaults, and a bkit_edit example.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -88,7 +88,7 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene.list or object details, geometry and topology. Bounds uses evaluated world coordinates. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
+        "description": "Read scene.list or object details, geometry and topology. Bounds uses evaluated world coordinates. faces, edges and geometry page with limit and offset. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -157,7 +157,7 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render a camera to a PNG. Returns base64, or writes to path when given.",
+        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render.",
         "inputSchema": {
             "type": "object",
             "properties": {
