@@ -110,7 +110,7 @@ bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[.
 
 ## 判据
 
-- 每个动词后 `bkit_query what="get"` 读回，顶点/面数变化方向符合预期（挤出必增面、删除必减面）
+- 改完拓扑后用 `bkit_query` 的 `what="faces"` 或 `what="edges"` 读回 `total` 和元素索引。`what="get"` 只返回对象属性，不提供面数。
 - 倒角后边数约为原来 (2×segments+1) 倍
 - 填充/桥接后 `what="faces"` 能列出新面，且新面顶点数与输入边环一致
 - `bkit_see` 出一张图：无破面、无黑面（反向法线）
@@ -119,7 +119,8 @@ bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[.
 ## 常见坑
 
 - **一次只做一个动词**，改完立刻读回；连续改出问题定位不到是哪一步。
-- **`bkit_edit` 直接写 data，不进 Operator 的 undo 组**：动手前确认这次改动想要，别指望 Ctrl+Z。
+- **把相关步骤放进 `bkit_txn`**。对象模式下启用全局撤销并保留至少两步历史。预检通过后传 `dry_run=false`。收到 `E_TXN` 时先读回网格，再按一次撤销可能影响更早的编辑。
+- 挤出、环切、复制等操作超时后，若 `error.state` 是 `running`，等待执行结束并检查结果，避免重复修改。
 - **先 `transform.apply` 再倒角**：物体 scale ≠ 1 时 bevel 宽度会被缩放放大缩小。
 - **三角化之后选不了环**：`triangulate` 只用于导出前收尾，不要当清理手段。
 - **分离后原物体少一块**：想保留原形先 `object.duplicate` 再分离副本。

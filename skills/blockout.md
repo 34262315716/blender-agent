@@ -17,8 +17,8 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 ## 步骤
 
 1. **量比例**：从图里取两个已知长度的物体（门、窗、人）当标尺，算出 1 像素对应多少米。没有标尺就跳过这步，并在最后说明「比例是按目测」
-2. **定尺寸**：把主体拆成 3–7 个方块，每个给「长宽高」三个数字，写进一次 `bkit_txn`，dry-run 先跑一遍
-3. **建块**：`object.create`（shape=cube）逐个建，或用 `bkit_txn` 一批建
+2. **定尺寸**。把主体拆成 3–7 个方块，分别记录长宽高。
+3. **逐个建块**。用 `object.create` 和 `shape=cube` 建当前块。若要把创建和调整作为一次撤销，用 `bkit_txn` 先预检，再传 `dry_run=false` 执行。验收完当前块再建下一块。
 4. **摆位**：`transform.set` 调位置，所有块先放在地面上（z=0 起）
 5. **看一眼**：`bkit_see` 渲一帧，检查轮廓对不对
 6. **量一遍**：`bkit_verify` 查尺寸，和定下来的数字比
@@ -26,7 +26,7 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 ## 判据
 
 - 每个块的 `dimensions` 和计划差值 ≤ 1mm（`bkit_verify` 的 dimension 判据，容差 1e-3）
-- 块之间没有明显穿插（`bkit_verify` 的 count/location 只能查位置，穿插要 `bkit_see` 看）
+- `bkit_see` 用于初筛穿插。精确验收时在世界空间做网格相交检测，`count` 和 `location` 只能确认数量和位置。
 - 轮廓和参考图大致对得上
 
 ## 禁止

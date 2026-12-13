@@ -1,23 +1,34 @@
 # 07 · 工具面
 
-> 原则：不按 Blender 功能造工具，按动词类别造 7 个入口；具体能力放进数据表。
-> 加能力 = 表里加一行，工具面不动。
+> 2026-12-13 更新。MCP 提供 11 个工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
 
 ## 工具清单
 
 | 工具 | 职责 | 状态 |
 | --- | --- | --- |
 | `bkit_catalog` | 查目录：域 → 命令 → schema | ✅ P0 |
-| `bkit_query` | 只读：场景、对象、修改器 | ✅ P0 |
+| `bkit_query` | 读取场景、对象、修改器、网格几何和拓扑关系 | ✅ P0 |
 | `bkit_edit` | 单对象 × 单动词写 | ✅ P0 |
-| `bkit_txn` | 批量 ≤32 步，一个 undo step | ⏳ P0 |
+| `bkit_txn` | 批量 ≤32 步，默认预检，成功后可一次撤销 | ✅ P0 |
 | `bkit_verify` | 按判据验收 | ✅ P0 |
 | `bkit_see` | 相机渲染回传 PNG | ✅ P0 |
-| `bkit_exec` | 逃生口，需审批 | ⏳ P1 |
+| `bkit_instances` | 列出在线实例、进程 ID、端口和文件路径 | 客户端 |
+| `bkit_use` | 为后续 MCP 调用选择 Blender 实例 | 客户端 |
+| `bkit_skill` | 列出或读取建模技能卡 | 客户端 |
+| `bkit_content` | 列出或读取命令集、角色、工作流 | 客户端 |
+| `bkit_exec` | 在 Blender 内运行 Python | 默认关闭，受 `allow_exec` 控制 |
+
+`bkit_instances` 列出窗口。`bkit_use` 可用 PID、唯一文件路径片段或 `latest` 锁定当前实例。选取失败、窗口关闭、切换文件后需重新选择。空目标恢复自动选择最新在线实例。
+
+`bkit_txn` 正式执行也会预检。执行需要对象模式、全局撤销及至少两步撤销历史容量。文件、导入导出、渲染、界面、偏好、烘焙、运行文本和合成预览需单独调用。运行中失败且已撤销返回 `E_TXN`，恢复失败返回 `E_ROLLBACK`，请先核对场景。
 
 ## 参数
 
 ```jsonc
+// 多窗口时先看列表，再选择唯一匹配的文件。检查 selected.file 与 selected.pid
+{"name": "bkit_instances", "arguments": {}}
+{"name": "bkit_use", "arguments": {"target": "workbench.blend"}}
+
 // 查目录
 {"name": "bkit_catalog", "arguments": {}}
 {"name": "bkit_catalog", "arguments": {"domain": "modifier"}}
@@ -27,6 +38,7 @@
 {"name": "bkit_query", "arguments": {"target": "scene",  "what": "list", "limit": 50}}
 {"name": "bkit_query", "arguments": {"target": "object", "what": "get",  "name": "Base01"}}
 {"name": "bkit_query", "arguments": {"target": "object", "what": "modifiers", "name": "Base01"}}
+{"name": "bkit_query", "arguments": {"target": "object", "what": "geometry", "name": "Base01", "limit": 20}}
 
 // 写：target 是单个字符串，传数组会被拒绝
 {"name": "bkit_edit", "arguments": {
@@ -35,11 +47,28 @@
 }}
 ```
 
+`bkit_query` 的 `what` 还支持 `faces`、`edges`、`neighbors`、`loops`、`connected`、`path`。拓扑查询参数放入 `props`。`scene.list` 的 `visible` 表示当前视图层的可见性。
+
+以下示例预检一个对象的创建和倒角。确认预检通过后，保持 `steps` 不变，将 `dry_run` 改为 `false` 才会修改场景。再次执行同一批会遇到对象重名。
+
+```json
+{
+  "name": "bkit_txn",
+  "arguments": {
+    "dry_run": true,
+    "steps": [
+      {"target": "Block01", "domain": "object", "verb": "create", "props": {"shape": "cube", "size": 1}},
+      {"target": "Block01", "domain": "modifier", "verb": "add", "props": {"name": "Bevel", "type": "BEVEL", "width": 0.002}}
+    ]
+  }
+}
+```
+
 ## verify 判据
 
 | kind | 参数 | 说明 |
 | --- | --- | --- |
-| `exists` | `target` | 对象存在 |
+| `exists` | `target` | 对象已链接到当前场景 |
 | `modifier` | `target`, `name` | 修改器存在 |
 | `dimension` | `target`, `expected` | 尺寸在容差内（默认 1e-3） |
 | `location` | `target`, `expected` | 位置在容差内 |
@@ -126,8 +155,8 @@
 ### 文件与场景：`file` 域 + `scene` 新增动词
 
 - `file.save`：有 `path` 就存到那，没有就存回当前 `bpy.data.filepath`（无路径时 `E_BAD_ARGS`，提示用 `save_as`）。
-- `file.save_as`：绝对路径；目标已存在要 `overwrite=true`（或 `copy=true` 存副本、不动当前文件路径）。
-- `file.new`：脏文件必须 `discard_unsaved=true`；**响应发出后**用一次性 timer 执行 `wm.read_homefile(use_empty=...)`，因为重载会重启 addon 与 server，同步执行会让客户端收不到回执。返回值 `reload_scheduled` 表示有没有排上。
+- `file.save_as` 使用绝对路径。目标已存在时必须指定 `overwrite=true`。`copy=true` 保持当前文件路径，另存副本同样需要明确允许覆盖。
+- `file.new` 会检查 Blender 和插件记录的未保存状态。有未保存工作时，只有明确传入 `discard_unsaved=true` 才允许排队。`reload_scheduled=true` 仅表示已排队，等待期间拒绝新写入。执行前会复核文件路径、场景和未保存标记。重载后重新查询实例和场景，再继续编辑。
 - `scene.create` / `list` / `delete`：新建空场景、列场景（对象数/引擎/相机/是否激活）、删场景（最后一个不让删，删激活场景要 `force`）。
 
 ### io.import 的轴与旋转
@@ -184,7 +213,7 @@
 
 ## 返回
 
-写命令一律返回 before/after，便于回滚与验收：
+返回字段取决于动词。`object.create` 返回 `created` 和实际 `type`，`transform.set` 的结果包含 `before` 和 `after`。下面节选位置和缩放字段。
 
 ```json
 {"target": "Base01", "domain": "transform", "verb": "set",
@@ -202,12 +231,18 @@
 | `E_UNKNOWN_CMD` | 命令未注册 |
 | `E_BAD_ARGS` | 参数类型或名字错 |
 | `E_NOT_FOUND` | 对象/修改器不存在 |
-| `E_TIMEOUT` | 主线程执行超时 |
+| `E_CONFLICT` | 当前状态不允许操作，例如文件有未保存修改、目标已存在或正在等待重载 |
+| `E_FORBIDDEN` | 操作被禁止，例如在事务中保存文件 |
+| `E_OPERATOR` | Blender 操作未完成，例如保存被取消 |
+| `E_TXN` | 事务执行失败，插件已执行撤销。重新查询场景，避免再撤销一次 |
+| `E_ROLLBACK` | 恢复失败，可能仍有部分修改。先核对场景，暂停自动重试 |
+| `E_CANCELLED` | 服务停止时请求尚未执行 |
+| `E_TIMEOUT` | `error.state=cancelled` 表示排队期间已取消。`running` 表示仍在执行，先核对结果再决定是否重试 |
 | `E_INTERNAL` | 未预期异常 |
 
 ## 验收标准
 
-模型只靠这 7 个工具描述、不看外部文档，能完成：
+Agent 应能根据工具声明和 `bkit_catalog` 的返回完成以下任务。
 
 > 「给 Base01 加一个 Bevel 修改器，宽度 2mm，然后告诉我它现在有哪些修改器」
 
@@ -305,7 +340,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ### 规模
 
-41 个域；639 个单元测试（P1 后 531、P2 后 583、P3 后 639，起点 394）；真机无头冒烟 `tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。
+`tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。协作可靠性测试和各轮验证结果见[变更日志](../CHANGELOG.md)。
 
 ### 技能层
 

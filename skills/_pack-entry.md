@@ -5,7 +5,7 @@ description: bkit 插件（Blender 与 AI 的命令桥）的建模技能包，9 
 
 # bkit 技能包
 
-bkit 是装在 Blender 里的 addon：把「一个对象 × 一个动词」暴露成 JSON 命令，每步可回退、可验收。
+bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。需要一起撤销的操作可放入同一笔事务。
 本包按主题拆成 9 张分卡，**先判断任务落哪张，再读那张**；不要一上来把九张全读完。
 
 ## 工具面
@@ -15,10 +15,18 @@ bkit 是装在 Blender 里的 addon：把「一个对象 × 一个动词」暴�
 | `bkit_catalog` | 查域 / 动词 / 参数 schema（别凭记忆猜参数） |
 | `bkit_query` | 只读查询：场景、对象、修改器、拓扑邻接、面几何 |
 | `bkit_edit` | 一个对象 × 一个动词 |
-| `bkit_txn` | 批量（≤32 步，默认 dry_run，apply 才真跑） |
+| `bkit_txn` | 每批最多 32 步，默认预检，`dry_run=false` 才执行 |
 | `bkit_verify` | 确定性验收：exists / modifier / dimension / location / count / material |
 | `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径） |
 | `bkit_instances` / `bkit_use` | 多个 Blender 窗口时选目标 |
+| `bkit_skill` / `bkit_content` | 读取分卡、命令集、角色或工作流 |
+| `bkit_exec` | 运行 Python，默认关闭 |
+
+## 开始写入前
+
+多个窗口同时打开时，先用 `bkit_instances` 查看 PID 和路径，再用 `bkit_use` 指定目标。`latest` 会锁定当时的实例。切换文件或选择失败后重新选择，空目标会恢复自动路由。
+
+遇到 `E_TIMEOUT` 先读 `error.state`。`cancelled` 表示未开始，`running` 表示还在执行。后者要等操作结束并查询结果，再决定是否重试。`E_TXN` 表示已执行撤销，`E_ROLLBACK` 表示恢复失败，两种情况都先读回场景。
 
 ## 9 张分卡
 

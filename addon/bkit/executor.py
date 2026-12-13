@@ -66,3 +66,12 @@ class Executor:
 
     def pending(self) -> int:
         return self._queue.qsize()
+
+    def cancel_pending(self) -> None:
+        """Drain unstarted work once the server stops accepting submissions."""
+        while True:
+            try:
+                _, _, future = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            future.cancel()

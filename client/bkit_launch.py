@@ -4,20 +4,20 @@
     python client/bkit_launch.py --dry-run       # print the command only
     python client/bkit_launch.py --port 9877 --wait 90
 
-The launcher never starts a second copy when the port already answers.
+An existing bkit bridge is reused only after a successful sys.ping.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-DEFAULT_PORT = 9878
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bkit_client import DEFAULT_PORT, _instances, probe  # noqa: E402
 
 CANDIDATES = (
     r"E:\program\BLENDER\blender.exe",
@@ -47,11 +47,7 @@ def find_blender(explicit: str = "") -> str:
 
 
 def port_open(host: str = "127.0.0.1", port: int = DEFAULT_PORT, timeout: float = 0.4) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except OSError:
-        return False
+    return probe(host, port, timeout) is not None
 
 
 def launch(
@@ -62,18 +58,25 @@ def launch(
     dry_run: bool = False,
 ) -> tuple[subprocess.Popen | None, str]:
     """Start Blender and wait for the bridge; returns (process, detail)."""
-    if port_open(port=port):
-        return None, f"already running on {port}"
+    if not 1024 <= port <= 65535:
+        raise ValueError("port must be between 1024 and 65535")
     command = [blender, "--python-expr", ENABLE_SNIPPET] + (extra or [])
     if dry_run:
-        return None, "would run: " + " ".join(command)
-    process = subprocess.Popen(command)
+        return None, f"would run: BKIT_LAUNCH_PORT={port} " + " ".join(command)
+    if port_open(port=port):
+        return None, f"already running on {port}"
+    process = subprocess.Popen(command, env={**os.environ, "BKIT_LAUNCH_PORT": str(port)})
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
-        if port_open(port=port):
-            return process, f"listen on {port} after {wait - (deadline - time.monotonic()):.1f}s"
+        if process.poll() is not None:
+            return process, f"Blender exited before answering (code {process.returncode})"
+        # The server can bind an offset port if the requested one is busy.
+        actual = next((r["port"] for r in _instances.load_rows() if r["pid"] == process.pid), port)
+        pong = probe(port=actual)
+        if pong and pong["pid"] == process.pid:
+            return process, f"listen on {actual} after {wait - (deadline - time.monotonic()):.1f}s"
         time.sleep(0.5)
-    return process, f"no answer on {port} within {wait:.0f}s"
+    return process, f"no answer from pid {process.pid} within {wait:.0f}s"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -84,6 +87,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--arg", action="append", default=[], help="extra Blender argument")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args(argv)
+    if not 1024 <= args.port <= 65535:
+        parser.error("--port must be between 1024 and 65535")
 
     try:
         blender = find_blender(args.blender)
@@ -95,18 +100,7 @@ def main(argv: list[str] | None = None) -> int:
     print(detail)
     if args.dry_run:
         return 0
-    if process is None and "already running" in detail:
-        return 0
-    if not port_open(port=args.port):
-        return 1
-    # Confirm the bridge answers, not just the port.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from bkit_client import Client
-
-    with Client(port=args.port) as client:
-        response = client.call("sys.ping")
-    print("ping:", response.get("ok"), response.get("result") or response.get("error"))
-    return 0 if response.get("ok") else 1
+    return 0 if process is None or detail.startswith("listen on ") else 1
 
 
 if __name__ == "__main__":

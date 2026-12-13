@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import socket
 import threading
-from concurrent.futures import TimeoutError as FutureTimeout
+from concurrent.futures import CancelledError, TimeoutError as FutureTimeout
 
 from bkit.executor import Executor
 from bkit.protocol import CommandError, ProtocolError, error, ok, recv, send
@@ -35,6 +35,7 @@ class Server:
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._running = threading.Event()
+        self._submit_lock = threading.Lock()
 
     @property
     def running(self) -> bool:
@@ -54,7 +55,7 @@ class Server:
         else:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         last_error: OSError | None = None
-        for offset in range(10):
+        for offset in range(min(10, 65536 - self.port)):
             try:
                 sock.bind((self.host, self.port + offset))
                 break
@@ -72,7 +73,10 @@ class Server:
         self._thread.start()
 
     def stop(self) -> None:
-        self._running.clear()
+        # A client may still be blocked in recv() when the timer is removed.
+        with self._submit_lock:
+            self._running.clear()
+        self.executor.cancel_pending()
         if self._sock is not None:
             try:
                 self._sock.close()
@@ -130,11 +134,28 @@ class Server:
             return error(request_id, "E_BAD_REQUEST", "args must be an object")
         if cmd not in self.executor.handlers():
             return error(request_id, "E_UNKNOWN_CMD", f"unknown command: {cmd}")
-        future = self.executor.submit(cmd, args)
+        with self._submit_lock:
+            if not self.running:
+                return error(request_id, "E_CANCELLED", "server stopped before execution")
+            future = self.executor.submit(cmd, args)
         try:
-            result = future.result(timeout=self.exec_timeout)
-        except FutureTimeout:
-            return error(request_id, "E_TIMEOUT", f"{cmd} did not finish within {self.exec_timeout:.0f}s")
+            try:
+                result = future.result(timeout=self.exec_timeout)
+            except FutureTimeout:
+                if future.cancel():
+                    response = error(request_id, "E_TIMEOUT", f"{cmd} cancelled before execution")
+                    response["error"]["state"] = "cancelled"
+                    return response
+                if not future.done():
+                    response = error(request_id, "E_TIMEOUT",
+                                     f"{cmd} still running after {self.exec_timeout:g}s. "
+                                     "Do not retry without checking the scene.")
+                    response["error"]["state"] = "running"
+                    return response
+                # Completion raced the timeout, or the handler raised TimeoutError.
+                result = future.result()
+        except CancelledError:
+            return error(request_id, "E_CANCELLED", "server stopped before execution")
         except CommandError as exc:
             return error(request_id, exc.code, exc.message)
         except KeyError:

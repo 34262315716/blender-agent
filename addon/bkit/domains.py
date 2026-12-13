@@ -400,12 +400,12 @@ def _modifier_find(obj: Any, name: str) -> Any:
     raise CommandError("E_NOT_FOUND", f"{obj.name!r} has no modifier {name!r}")
 
 
-def _modifier_settings(modifier: Any, props: dict) -> tuple[dict, list[str], list[dict]]:
+def _modifier_settings(kind: str, name: str, props: dict) -> tuple[dict, list[str], list[dict]]:
     """Normalize modifier props and turn object/collection names into datablocks."""
-    normalized, notes = plan.modifier_props(modifier.type, props)
+    normalized, notes = plan.modifier_props(kind, props)
     normalized, refs = plan.resolve_refs(
-        normalized, plan.MODIFIER_REFS.get(modifier.type, {}), _lookup_ref,
-        owner=f"modifier {modifier.name!r}",
+        normalized, plan.MODIFIER_REFS.get(kind, {}), _lookup_ref,
+        owner=f"modifier {name!r}",
     )
     return normalized, notes, refs
 
@@ -509,14 +509,19 @@ def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_BAD_ARGS", "modifier add needs a type")
         if kind not in MODIFIER_TYPES:
             raise CommandError("E_BAD_ARGS", f"unsupported modifier type {kind!r}; see bkit_catalog")
-        modifier = obj.modifiers.new(name or kind.title(), kind)
-        settings, notes, refs = _modifier_settings(modifier, dict(props))
-        applied = _set_props(modifier, settings, set())
+        name = name or kind.title()
+        settings, notes, refs = _modifier_settings(kind, name, props)
+        modifier = obj.modifiers.new(name, kind)
+        try:
+            applied = _set_props(modifier, settings, set())
+        except Exception:
+            obj.modifiers.remove(modifier)
+            raise
         return {"name": modifier.name, "type": modifier.type, "set": applied,
                 "refs": refs, "normalized": notes}
     modifier = _modifier_find(obj, name)
     if verb == "set":
-        settings, notes, refs = _modifier_settings(modifier, dict(props))
+        settings, notes, refs = _modifier_settings(modifier.type, modifier.name, props)
         applied = _set_props(modifier, settings, set())
         return {"name": modifier.name, "type": modifier.type, "set": applied,
                 "refs": refs, "normalized": notes}
@@ -727,8 +732,6 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_CONFLICT", f"an object named {target!r} already exists")
         kind = props.get("type", "MESH")
         payload = plan.parse_mesh(props)
-        if payload is not None and kind != "MESH":
-            raise CommandError("E_BAD_ARGS", f"verts/faces build a MESH, not a {kind}")
         collection_name = str(props.get("collection", ""))
         if collection_name and bpy.data.collections.get(collection_name) is None:
             # Fail before any datablock exists, so a typo leaves no orphan.
@@ -754,7 +757,7 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         if "scale" in props:
             created.scale = props["scale"]
         linked = _link_object(created, collection_name)
-        result = {"created": created.name, "type": kind, "collection": linked}
+        result = {"created": created.name, "type": created.type, "collection": linked}
         if counts is not None:
             result.update(counts, source="verts")
         return result
@@ -770,14 +773,23 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"deleted": target}
     if verb == "duplicate":
         collection_name = str(props.get("collection", ""))
+        collection = _collection_get(collection_name) if collection_name else bpy.context.scene.collection
         # linked=True is Alt+D: the copy stays in sync through the same
         # datablock; the default keeps Blender's Shift+D hard copy.
         share_data = props.get("linked", False) is True
         copy = obj.copy()
-        if obj.data is not None and not share_data:
-            copy.data = obj.data.copy()
-        collection = _link_object(copy, collection_name)
-        return {"duplicated": copy.name, "collection": collection,
+        copied_data = None
+        try:
+            if obj.data is not None and not share_data:
+                copied_data = obj.data.copy()
+                copy.data = copied_data
+            collection.objects.link(copy)
+        except Exception:
+            bpy.data.objects.remove(copy, do_unlink=True)
+            if copied_data is not None and copied_data != obj.data:
+                bpy.data.batch_remove(ids=(copied_data,))
+            raise
+        return {"duplicated": copy.name, "collection": collection.name,
                 "linked": share_data,
                 "data_name": copy.data.name if copy.data is not None else None}
     if verb == "empty_image":
@@ -1385,17 +1397,24 @@ def _new_file(empty: bool) -> None:
         pass
 
 
-def _schedule_new_file(empty: bool) -> bool:
+def _schedule_new_file(empty: bool, discard_unsaved: bool) -> bool:
     """Reload as a new file *after* the response leaves the socket.
 
     read_homefile reloads prefs and scripts, which stops and restarts this
     add-on (and its server); deferring keeps the reply from being lost.
     """
-    try:
-        handle = bpy.app.timers.register(lambda: (_new_file(empty), None)[1], first_interval=0.15)
-    except (AttributeError, RuntimeError):
-        return False
-    return handle is not None
+    from bkit import session
+
+    dirty = session.is_dirty()
+    plan.require_discard_unsaved(dirty, discard_unsaved)
+    filepath, scene = bpy.data.filepath, bpy.context.scene
+
+    def reload_if_unchanged():
+        if (bpy.data.filepath == filepath and bpy.context.scene == scene
+                and session.is_dirty() == dirty):
+            _new_file(empty)
+
+    return session.begin_reload(reload_if_unchanged)
 
 
 def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
@@ -1407,7 +1426,9 @@ def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         _check_directory(path)
         before = bpy.data.filepath
         existed = os.path.exists(path)
-        bpy.ops.wm.save_mainfile(filepath=path)
+        result = bpy.ops.wm.save_mainfile(filepath=path)
+        if "FINISHED" not in result:
+            raise CommandError("E_OPERATOR", f"save failed for {path!r}: {result}")
         return {"saved": path, "bytes": _file_size(path), "existed": existed,
                 "previous": before or None}
     if verb == "save_as":
@@ -1415,17 +1436,20 @@ def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         _check_directory(path)
         existed = os.path.exists(path)
         copy = bool(props.get("copy", False))
-        if existed and not copy and not props.get("overwrite"):
-            raise CommandError("E_CONFLICT", f"{path} exists; pass overwrite=true or copy=true")
+        if existed and not props.get("overwrite"):
+            raise CommandError("E_CONFLICT", f"{path} exists; pass overwrite=true")
         before = bpy.data.filepath
-        bpy.ops.wm.save_as_mainfile(filepath=path, copy=copy,
-                                    relative_remap=bool(props.get("relative", True)))
+        result = bpy.ops.wm.save_as_mainfile(filepath=path, copy=copy,
+                                             relative_remap=bool(props.get("relative", True)))
+        if "FINISHED" not in result:
+            raise CommandError("E_OPERATOR", f"save_as failed for {path!r}: {result}")
         return {"saved": path, "bytes": _file_size(path), "existed": existed,
                 "copy": copy, "previous": before or None}
     if verb == "new":
-        plan.require_discard_unsaved(bool(bpy.data.is_dirty), props.get("discard_unsaved"))
         empty = bool(props.get("empty", True))
-        scheduled = _schedule_new_file(empty)
+        scheduled = _schedule_new_file(empty, props.get("discard_unsaved", False))
+        if not scheduled:
+            raise CommandError("E_CONFLICT", "could not schedule a file reload")
         return {"reload_scheduled": scheduled, "empty": empty,
                 "note": "the file reloads right after this response; the bridge reconnects in about a second"}
     raise CommandError("E_BAD_ARGS", f"unsupported file verb {verb!r}")
@@ -2605,7 +2629,12 @@ def _prefs_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 
 def _object_precheck(target: str, verb: str, props: dict) -> None:
     if verb == "create":
-        plan.parse_mesh(props)
+        kind = props.get("type", "MESH")
+        if kind not in ("MESH", "EMPTY"):
+            raise CommandError("E_BAD_ARGS", f"object.create supports MESH and EMPTY, got {kind!r}. "
+                               "Use camera.create for cameras or light.create for lights.")
+        if plan.parse_mesh(props) is not None and kind != "MESH":
+            raise CommandError("E_BAD_ARGS", f"verts/faces build a MESH, not a {kind}")
     elif verb == "empty_image":
         _empty_image_props(props)
         if not str(props.get("path", "")).strip():

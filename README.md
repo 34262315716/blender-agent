@@ -1,18 +1,18 @@
 # bkit — agent bridge for Blender
 
-让 AI agent **结构化地接管 Blender**：命令走 JSON 协议、单步可回退、每步可验收。
+让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
-> 状态（2026-12-11）：**41 个域 / 644 个单元测试 / 真机无头冒烟通过**。工具面 9 个 MCP 工具，能力按 `domain` 参数展开；建模技能层 9 张卡（`skills/`），经 `bkit_skill` 按需加载。待补能力见 [docs/09-todo-gaps.md](docs/09-todo-gaps.md)（P1/P2/P3 十三项全部完成，余下是交互式 knife 这类 AI 用不上的）。
+> 2026-12-13 · **41 个域 / 664 个单元测试 / 11 个 MCP 工具**。本次修复和复测范围见 [变更日志](CHANGELOG.md)。多窗口选择、事务和文件保存规则见 [工具说明](docs/07-tools.md)。
 
 ## 为什么重造
 
-现有两条路都不理想：
+已有方案在通用编辑、独立运行和结果验收方面各有取舍。
 
 - `dsh-blender-plugin`：251 个 op 按"任务形状"切（vehicle_loft / qc_compare），对象模型缺通用写入口，扩不动
 - `InfHeartOS`：36 个工具够用，但绑死自家会话、角色与技能，不能当通用桥
 - 官方 / 社区 MCP：编辑靠"模型写 Python"，不可回滚、不可审计
 
-bkit 的立场：**命令按对象模型切，一次一个操作，改动可回退，结果可验收。**
+bkit 按对象模型组织命令。Agent 可以在写入后用 `bkit_verify` 检查尺寸、位置和修改器，再用 `bkit_see` 查看画面。
 
 ## 当前实现
 
@@ -21,36 +21,42 @@ addon/bkit/           Blender 侧（安装为 add-on）
   __init__.py         register / timer 泵
   server.py           回环 socket，解析在子线程
   executor.py         主线程队列（4ms / 10 条预算）
-  domains.py          域表：transform / modifier（加能力只加一行）
-  commands.py         bkit_catalog / bkit_query / bkit_edit
+  domains*.py         域表、参数校验与 Blender 操作
+  commands.py         命令分发、查询、验收与预览
+  txn.py              事务预检与撤销
+  session.py          插件未保存标记与延迟重载
+  instances.py        Blender 实例登记
   protocol.py         4 字节长度前缀 + JSON
 client/bkit_client.py 外部客户端与 CLI
+client/bkit_launch.py 启动 Blender，检查进程与监听端口
+client/bkit_mcp.py    MCP 工具声明、目标选择和转发
 tests/                协议单测、服务端端到端、无头 Blender 实测
-docs/                 01–08 调研、设计、评审分流
+docs/                 调研、协议设计、工具说明和能力记录
 ```
 
 ## 跑起来
 
-```bash
-# 协议 + 服务端（不需要 Blender）
-python tests/test_protocol.py
+以下 PowerShell 命令在插件仓库根目录执行。多窗口作业先用 MCP 的 `bkit_instances` 列出候选窗口，再用 `bkit_use` 锁定目标。独立 CLI 使用自己的 `--port` 参数。
 
-# 无头 Blender：命令逻辑
-"E:/program/BLENDER/blender.exe" -b --factory-startup --python tests/blender_commands_check.py
+```powershell
+# Python 单元测试
+python -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 
-# 无头 Blender：socket 全链路
-"E:/program/BLENDER/blender.exe" -b --factory-startup --python tests/blender_e2e.py
+$blenderExe = 'E:\program\BLENDER\blender.exe'
 
-# 无头 Blender：P1 动词回归（挤出三模式 / rip / 可见性 / 3D 光标）
-"E:/program/BLENDER/blender.exe" -b --factory-startup --python tests/blender_p1_check.py
+# 无头回归与 socket 全链路
+& $blenderExe -b --factory-startup --python-exit-code 7 --python tests/blender_reliability_check.py
+& $blenderExe -b --factory-startup --python-exit-code 7 --python tests/blender_e2e.py
 
-# 有 Blender 在跑时，从命令行发命令
-python client/bkit_client.py sys.ping
-python client/bkit_client.py scene.list
-python client/bkit_client.py object.set Cube --location 0,0,2
+# 独立 GUI 回归。脚本会退出这个测试进程，检查输出中有无 RELIABILITY_OK
+& $blenderExe --factory-startup --no-window-focus --python-exit-code 7 --python tests/blender_reliability_check.py
+
+# 已有实例时，先核对 ping 返回的 pid 和 file。端口按实际实例填写
+python client/bkit_client.py sys.ping --port 9878
+python client/bkit_client.py scene.list --port 9878
 ```
 
-实测（Blender 5.3.0 / Windows x64，2026-12-01）：
+Blender 5.3.0 在 Windows 下的端到端测试输出如下。
 
 ```
 E2E_PING True 5.3.0
@@ -62,10 +68,10 @@ E2E_MISS False E_NOT_FOUND
 ## 设计要点
 
 1. **主线程唯一**：socket 线程只解析与排队，所有 bpy 操作走 `executor.pump()`；timer 每 20ms 泵一次，单次预算 4ms。
-2. **单步契约**：一个请求 = 一个对象 × 一个动词，批量走 `txn`（未实现）。
+2. **单步契约**：一个请求 = 一个对象 × 一个动词，批量走 `bkit_txn`，默认仅预检。
 3. **错误即契约**：`E_BAD_FRAME` / `E_BAD_REQUEST` / `E_AUTH` / `E_UNKNOWN_CMD` / `E_BAD_ARGS` / `E_NOT_FOUND` / `E_TIMEOUT` / `E_INTERNAL`。
 4. **鉴权**：可选 token，默认只绑 `127.0.0.1`。
-5. **可回退**：写命令返回 before/after；GUI 下用自定义 Operator 包一步（未实现）。
+5. **可回退**：事务执行前保留场景状态，运行失败时尝试恢复。可用 `tests/blender_reliability_check.py` 在独立的 `--factory-startup` 进程验证。GUI 测试结束会退出该测试进程。
 
 ## 文档
 
@@ -75,7 +81,9 @@ E2E_MISS False E_NOT_FOUND
 - [04 安全](docs/04-safety.md)：T1/T2/T3 事务、不可逆八类、验收判据、权限分级
 - [05 开发图](docs/05-roadmap.md)：110 任务 / 340 人日 / 关键路径 86 天
 - [06 评审](docs/06-review.md)：54 条发现（其中多数为纸面问题）
+- [07 工具说明](docs/07-tools.md) 包含当前 MCP 调用示例、参数和错误处理。
 - [08 分流](docs/08-triage.md)：真问题 vs 伪问题
+- [09 建模能力记录](docs/09-todo-gaps.md) 记录建模动词、真机结果和能力边界。
 
 ## 许可
 

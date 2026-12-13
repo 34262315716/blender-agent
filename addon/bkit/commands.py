@@ -6,9 +6,7 @@ from typing import Any
 
 import bpy
 
-import json
-
-from bkit import domains, domains_mesh_editing, plan, txn
+from bkit import domains, domains_mesh_editing, plan, session, txn
 from bkit.executor import Executor
 from bkit.protocol import CommandError
 
@@ -49,7 +47,7 @@ def cmd_scene_list(args: dict) -> dict:
             "type": obj.type,
             "location": list(obj.location),
             "dimensions": list(obj.dimensions),
-            "visible": not obj.hide_get(),
+            "visible": obj.visible_get(),
         })
     return {"scene": bpy.context.scene.name, "count": len(bpy.context.scene.objects), "objects": objects}
 
@@ -72,26 +70,29 @@ def cmd_object_get(args: dict) -> dict:
 
 
 def cmd_object_set(args: dict) -> dict:
+    session.require_ready()
     name = args.get("name")
     if not isinstance(name, str) or not name:
         raise CommandError("E_BAD_ARGS", "name is required")
     obj = _object(name)
     before = {"location": list(obj.location), "scale": list(obj.scale), "rotation_euler": list(obj.rotation_euler)}
-    changed = []
+    values = {}
     for key in ("location", "scale", "rotation_euler"):
         if key not in args:
             continue
         value = args[key]
         if not isinstance(value, (list, tuple)) or len(value) != 3:
             raise CommandError("E_BAD_ARGS", f"{key} must be three numbers")
-        setattr(obj, key, [float(v) for v in value])
-        changed.append(key)
-    if not changed:
+        values[key] = [float(v) for v in value]
+    if not values:
         raise CommandError("E_BAD_ARGS", "nothing to set: pass location, scale or rotation_euler")
+    for key, value in values.items():
+        setattr(obj, key, value)
     bpy.context.view_layer.update()
+    session.mark_edited("bkit object.set")
     return {
         "name": obj.name,
-        "changed": changed,
+        "changed": list(values),
         "before": before,
         "after": {"location": list(obj.location), "scale": list(obj.scale), "rotation_euler": list(obj.rotation_euler)},
     }
@@ -181,12 +182,15 @@ def cmd_query(args: dict) -> dict:
 
 def cmd_edit(args: dict) -> dict:
     """One object, one verb, one step."""
-    return domains.edit(
-        args.get("target", ""),
-        args.get("domain", ""),
-        args.get("verb", ""),
-        args.get("props") or {},
-    )
+    session.require_ready()
+    domain, verb = args.get("domain", ""), args.get("verb", "")
+    result = domains.edit(args.get("target", ""), domain, verb, args.get("props") or {})
+    if domain == "file":
+        if verb in ("save", "save_as") and not result.get("copy"):
+            session.saved(bpy.data.filepath)
+    elif verb not in ("list", "get", "status", "export", "preview", "still", "animation"):
+        session.mark_edited(f"bkit {domain}.{verb}")
+    return result
 
 
 def cmd_txn(args: dict) -> dict:
@@ -199,25 +203,12 @@ def cmd_txn(args: dict) -> dict:
     dry_run = args.get("dry_run", True)
     if not isinstance(dry_run, bool):
         raise CommandError("E_BAD_ARGS", "dry_run must be a boolean")
+    session.require_ready()
+    creates = txn.preflight(steps)
     if dry_run:
-        pending: set[str] = set()
-        for index, step in enumerate(steps):
-            if not isinstance(step, dict):
-                raise CommandError("E_BAD_ARGS", f"step {index} must be an object")
-            domain = step.get("domain", "")
-            verb = step.get("verb", "")
-            target = step.get("target", "")
-            try:
-                domains.validate(target, domain, verb, step.get("props") or {},
-                                 allow_missing=target in pending)
-            except CommandError as exc:
-                raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
-            if domain == "object" and verb == "create":
-                pending.add(target)
-        return {"dry_run": True, "steps": len(steps), "creates": len(pending)}
-    result = bpy.ops.bkit.txn_apply(steps_json=json.dumps(steps))
-    if "FINISHED" not in result:
-        raise CommandError("E_TXN", txn.LAST_ERROR or "transaction cancelled")
+        return {"dry_run": True, "steps": len(steps), "creates": creates}
+    txn.apply(steps)
+    session.mark_edited()
     return {"dry_run": False, "applied": len(steps)}
 
 
@@ -250,8 +241,10 @@ def cmd_verify(args: dict) -> dict:
                 actual = len(bpy.context.scene.objects)
                 entry.update(status="pass" if actual == expected else "fail", expected=expected, actual=actual)
             elif kind == "exists":
-                entry.update(status="pass" if bpy.data.objects.get(target) else "fail",
-                             expected="object exists", actual=bool(bpy.data.objects.get(target)))
+                obj = bpy.data.objects.get(target)
+                exists = obj is not None and obj in bpy.context.scene.objects[:]
+                entry.update(status="pass" if exists else "fail",
+                             expected="object in active scene", actual=exists)
             elif kind == "modifier":
                 obj = _object(target)
                 name = check.get("name", "")
@@ -339,8 +332,6 @@ def cmd_see(args: dict) -> dict:
     camera = _see_camera(args.get("camera"))
     engine = _see_engine(scene, args.get("engine"))
     samples = args.get("samples")
-    if samples is not None:
-        _see_samples(scene, samples)
     out_path = args.get("path")
     if out_path is not None:
         out_path = plan.absolute_path(out_path, "path")
@@ -408,7 +399,7 @@ def cmd_see(args: dict) -> dict:
         "bytes": len(data),
         "width": width,
         "height": height,
-        "camera": scene.camera.name if scene.camera else None,
+        "camera": (camera or saved["camera"]).name,
         "engine": saved["engine"] if not engine else engine,
     }
     if samples is not None:
@@ -424,6 +415,7 @@ def cmd_exec(args: dict) -> dict:
     import contextlib
     import io
 
+    session.require_ready()
     entry = bpy.context.preferences.addons.get("bkit")
     options = entry.preferences if entry is not None else None
     if options is None or not getattr(options, "allow_exec", False):
@@ -434,6 +426,7 @@ def cmd_exec(args: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "code must be a non-empty string")
     namespace: dict = {"bpy": bpy, "result": None}
     out, err = io.StringIO(), io.StringIO()
+    session.mark_edited()
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             exec(compile(code, "<bkit_exec>", "exec"), namespace)

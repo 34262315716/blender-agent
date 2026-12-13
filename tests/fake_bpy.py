@@ -1495,6 +1495,9 @@ class FakeObject:
     def hide_get(self):
         return False
 
+    def visible_get(self):
+        return not self.hide_viewport and not self.hide_get()
+
     def select_set(self, value):
         # Several fake extensions wrap selection, so keep both spellings in sync.
         self._selected = bool(value)
@@ -2438,10 +2441,12 @@ class FakeTimers:
 
     def register(self, function, first_interval=0.0, persistent=False):
         self.registered.append((function, first_interval))
-        return len(self.registered)
 
-    def unregister(self, handle):
-        return None
+    def is_registered(self, function):
+        return any(fn is function for fn, _ in self.registered)
+
+    def unregister(self, function):
+        self.registered[:] = [item for item in self.registered if item[0] is not function]
 
 
 def install():
@@ -2531,6 +2536,9 @@ def reset_scene():
     """Test helper: empty the file between tests."""
     bpy = _bpy_module()
     if bpy is not None:
+        bpy.app.timers = FakeTimers()
+        if "bkit.session" in sys.modules:
+            sys.modules["bkit.session"].loaded("")
         disable_window()
         bpy.context.preferences = FakePreferences()
     if hasattr(_DATA, "grease_pencils_v3"):

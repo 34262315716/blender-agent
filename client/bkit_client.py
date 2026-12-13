@@ -29,6 +29,7 @@ def _load(name: str, filename: str):
 
 _protocol = _load("bkit_protocol_client", "protocol.py")
 recv, send = _protocol.recv, _protocol.send
+ProtocolError = _protocol.ProtocolError
 
 # instances.py is stdlib-only on purpose, so the client can share it.
 _instances = _load("bkit_instances_client", "instances.py")
@@ -38,6 +39,16 @@ DEFAULT_PORT = 9878
 PROBE_TIMEOUT = 0.6
 
 
+def ping_result(response: dict) -> dict | None:
+    result = response.get("result")
+    if response.get("ok") is not True or not isinstance(result, dict):
+        return None
+    pid = result.get("pid")
+    if result.get("pong") is not True or type(pid) is not int or pid <= 0:
+        return None
+    return result
+
+
 def probe(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, timeout: float = PROBE_TIMEOUT) -> dict | None:
     """Ping one port; returns the pong payload, or None when nothing answers."""
     try:
@@ -45,12 +56,9 @@ def probe(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, timeout: float = P
             sock.settimeout(timeout)
             send(sock, {"id": "probe", "cmd": "sys.ping", "args": {}})
             response = recv(sock)
-    except (OSError, ValueError):
+    except (OSError, ValueError, ProtocolError, OverflowError):
         return None
-    if not isinstance(response, dict) or not response.get("ok"):
-        return None
-    result = response.get("result")
-    return result if isinstance(result, dict) else None
+    return ping_result(response) if response.get("id") == "probe" else None
 
 
 def list_instances(include_dead: bool = False) -> list[dict]:
@@ -66,16 +74,29 @@ def list_instances(include_dead: bool = False) -> list[dict]:
         pong = probe(host, port)
         entry = dict(row)
         entry["host"] = host
-        entry["alive"] = pong is not None
-        if pong is None:
+        entry["pid_matches"] = pong is not None and pong.get("pid") == entry.get("pid")
+        entry["alive"] = entry["pid_matches"]
+        if not entry["alive"]:
             if include_dead:
                 rows.append(entry)
             continue
         entry["blender"] = pong.get("blender")
-        entry["file"] = pong.get("file") or row.get("blend") or ""
-        entry["pid_matches"] = pong.get("pid") == entry.get("pid")
+        # An empty ping path means an unsaved file, even if the registry lags.
+        entry["file"] = pong.get("file") or ""
         rows.append(entry)
     return rows
+
+
+def select_instance(rows: list[dict], target: str) -> dict | None:
+    live = [row for row in rows if row.get("pid_matches") and row.get("alive")]
+    text = target.strip().casefold()
+    if not text or text == "latest":
+        return live[0] if live else None
+    if text.isdigit():
+        matches = [row for row in live if str(row["pid"]) == text]
+    else:
+        matches = [row for row in live if text in row["file"].casefold()]
+    return matches[0] if len(matches) == 1 else None
 
 
 def resolve_port(target: str = "") -> int | None:
@@ -86,26 +107,10 @@ def resolve_port(target: str = "") -> int | None:
         digits          that process id
         other text      case-insensitive substring of the open .blend path
 
-    Returns None when this deployment has no live registry entry, so callers
-    can fall back to the legacy fixed port.
+    None means no unique live match. Only an empty target permits fallback.
     """
-    rows = list_instances()
-    if not rows:
-        return None
-    text = (target or "").strip()
-    if text and text.lower() != "latest":
-        if text.isdigit():
-            for row in rows:
-                if str(row.get("pid")) == text:
-                    return int(row["port"])
-            return None
-        needle = text.lower()
-        for row in rows:
-            haystack = str(row.get("file") or row.get("blend") or "").lower()
-            if needle in haystack:
-                return int(row["port"])
-        return None
-    return int(rows[0]["port"])
+    row = select_instance(list_instances(), target)
+    return int(row["port"]) if row else None
 
 
 class Client:

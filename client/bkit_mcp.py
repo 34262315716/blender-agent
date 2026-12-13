@@ -10,42 +10,50 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bkit_client import Client, list_instances, resolve_port  # noqa: E402
+from bkit_client import Client, ProtocolError, list_instances, ping_result, select_instance  # noqa: E402
 
 PORT = int(os.environ.get("BKIT_PORT", "9878"))
 # Which Blender window to drive when several are open: a pid, a substring of
 # the .blend path, or "latest". Empty means the newest live instance.
-TARGET = os.environ.get("BKIT_TARGET", "")
-_CACHE: dict = {"at": 0.0, "port": None}
-_CACHE_TTL = 1.5
+TARGET = os.environ.get("BKIT_TARGET", "").strip()
+# A failed explicit choice stays failed until the next bkit_use.
+_selection: tuple[str, dict | None] | None = None
+
+
+def _current_instance() -> dict | None:
+    global _selection
+    rows = list_instances()
+    if not TARGET:
+        return select_instance(rows, "")
+    if _selection is None or _selection[0] != TARGET:
+        _selection = (TARGET, select_instance(rows, TARGET))
+    chosen = _selection[1]
+    if chosen:
+        for row in rows:
+            if all(row.get(key) == chosen.get(key) for key in ("pid", "started", "host", "port", "file")):
+                return row
+    raise ConnectionError(f"target {TARGET!r} unavailable, changed or ambiguous. Select a window with bkit_use")
 
 
 def current_port() -> int:
-    """Resolve the bridge port once per _CACHE_TTL, newest window by default."""
-    now = time.time()
-    if now - _CACHE["at"] < _CACHE_TTL:
-        return int(_CACHE["port"] or PORT)
-    port = resolve_port(TARGET)
-    _CACHE["port"] = port
-    _CACHE["at"] = now
-    return int(port or PORT)
+    row = _current_instance()
+    return row["port"] if row else PORT
 
 
 def instance_summary() -> str:
     rows = list_instances()
     if not rows:
-        return f"no registered bkit instance; using fixed port {PORT}"
+        return "no live registered bkit instance"
     lines = []
     for row in rows:
         lines.append(
             "{pid} port={port} {blend}".format(
                 pid=row.get("pid"),
                 port=row.get("port"),
-                blend=row.get("file") or row.get("blend") or "(unsaved)",
+                blend=row.get("file") or "(unsaved)",
             )
         )
     return "; ".join(lines)
@@ -70,12 +78,14 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read-only lookups: scene.list, object.get, object.modifiers, object.faces, object.edges.",
+        "description": "Read scene.list or object details, geometry and topology. Pass topology options in props.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string", "enum": ["scene", "object"]},
-                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges"]},
+                "what": {"type": "string", "enum": ["list", "get", "modifiers", "faces", "edges",
+                                                    "geometry", "neighbors", "loops", "connected", "path"]},
+                "props": {"type": "object"},
                 "name": {"type": "string"},
                 "limit": {"type": "integer"},
                 "offset": {"type": "integer"},
@@ -99,7 +109,7 @@ TOOLS = [
     },
     {
         "name": "bkit_txn",
-        "description": "Batch up to 32 steps. Dry-run by default; one undo step when applied.",
+        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -171,7 +181,7 @@ TOOLS = [
     },
     {
         "name": "bkit_use",
-        "description": "Point later bkit calls at one Blender window: a pid, part of its .blend path, or 'latest' (default). Empty target goes back to the newest window.",
+        "description": "Pin a window by PID, unique .blend path fragment or 'latest'. Reselect after changing files. Empty target restores automatic routing.",
         "inputSchema": {
             "type": "object",
             "properties": {"target": {"type": "string"}},
@@ -262,27 +272,16 @@ def handle(request: dict) -> None:
                     "result": {"content": [{"type": "text", "text": body}], "isError": False}})
             return
         if name == "bkit_use":
-            global TARGET
+            global TARGET, _selection
             TARGET = str(arguments.get("target", "")).strip()
-            _CACHE["at"] = 0.0
             rows = list_instances()
-            selected = None
-            needle = TARGET.lower()
-            for row in rows:
-                if not needle or needle == "latest":
-                    selected = row
-                    break
-                if needle.isdigit() and str(row.get("pid")) == needle:
-                    selected = row
-                    break
-                if needle in str(row.get("file") or row.get("blend") or "").lower():
-                    selected = row
-                    break
+            selected = select_instance(rows, TARGET)
+            _selection = (TARGET, selected) if TARGET else None
             payload = {
                 "target": TARGET or "latest",
                 "selected": selected,
                 "live": len(rows),
-                "port": current_port(),
+                "port": selected["port"] if selected else None,
             }
             _reply({"jsonrpc": "2.0", "id": request_id,
                     "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
@@ -291,16 +290,21 @@ def handle(request: dict) -> None:
         if name not in {tool["name"] for tool in TOOLS}:
             _error(request_id, -32602, f"unknown tool {name!r}")
             return
-        port = current_port()
         try:
+            row = _current_instance()
+            port = row["port"] if row else PORT
             with Client(port=port) as client:
+                # The listener can change between discovery and connect.
+                pong = ping_result(client.call("sys.ping"))
+                if not pong or (row and (pong["pid"] != row["pid"] or pong.get("file") != row["file"])):
+                    raise ConnectionError(f"could not confirm window identity on {port}")
                 response = client.call(name, arguments)
-        except OSError as exc:
+        except (OSError, ProtocolError) as exc:
             _reply({
                 "jsonrpc": "2.0",
                 "id": request_id,
                 "result": {
-                    "content": [{"type": "text", "text": f"bridge unreachable on {port}: {exc}; targets: {instance_summary()}"}],
+                    "content": [{"type": "text", "text": f"bridge error: {exc}. Targets: {instance_summary()}"}],
                     "isError": True,
                 },
             })

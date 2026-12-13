@@ -1,9 +1,4 @@
-"""Batch steps as one native undo step.
-
-One operator call with the UNDO option means Blender records the whole batch
-as a single undo entry: a failure half-way leaves the earlier steps applied,
-and one Ctrl+Z takes them all back.
-"""
+"""Validate batches and preserve the caller's state across failed edits."""
 
 from __future__ import annotations
 
@@ -11,11 +6,96 @@ import json
 
 import bpy
 
-from bkit import domains
+from bkit import domains, plan, session
 from bkit.protocol import CommandError
 
 MAX_STEPS = 32
 LAST_ERROR = ""
+
+
+def preflight(steps):
+    pending = set()
+    removed = set()
+    creates = 0
+
+    def lookup(kind, name, where):
+        if (kind, name) in pending:
+            return None
+        if (kind, name) in removed:
+            raise CommandError("E_NOT_FOUND", f"{where}: {name!r} was removed")
+        return domains._lookup_ref(kind, name, where)
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise CommandError("E_BAD_ARGS", f"step {index} must be an object")
+        domain, verb, target = (step.get(k, "") for k in ("domain", "verb", "target"))
+        if not all(isinstance(value, str) for value in (domain, verb, target)):
+            raise CommandError("E_BAD_ARGS", f"step {index}: domain, verb and target must be strings")
+        try:
+            if (domain in {"file", "io", "preferences", "ui", "render"}
+                    or verb in {"bake", "bake_clear"}
+                    or (domain, verb) in {("text", "run"), ("compositing", "preview")}):
+                raise CommandError("E_FORBIDDEN", f"{domain}.{verb} requires a separate bkit_edit")
+            key = (plan.REF_OBJECT, target)
+            _, props = domains.validate(target, domain, verb, step.get("props", {}),
+                                        allow_missing=key in pending)
+            if domain == "modifier" and verb == "add":
+                kind = props["type"]
+                normalized, _ = plan.modifier_props(kind, props)
+                plan.resolve_refs(normalized, plan.MODIFIER_REFS.get(kind, {}), lookup, kind)
+            if domain == "object" and verb in {"create", "empty_image", "rename"}:
+                name = props.get("name") if verb == "rename" else target
+                if not name:
+                    raise CommandError("E_BAD_ARGS", "an object name is required")
+                new = (plan.REF_OBJECT, name)
+                if new in pending or (new not in removed and bpy.data.objects.get(name) is not None):
+                    raise CommandError("E_CONFLICT", f"object {name!r} already exists")
+                pending.add(new)
+                if verb != "rename":
+                    creates += 1
+            if domain == "object" and verb in {"rename", "delete"}:
+                pending.discard(key)
+                removed.add(key)
+            if domain in {"collection", "texture"} and verb == "create":
+                ref = plan.REF_COLLECTION if domain == "collection" else plan.REF_TEXTURE
+                pending.add((ref, target))
+        except CommandError as exc:
+            raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
+    return creates
+
+
+def _push(label):
+    if "FINISHED" not in bpy.ops.ed.undo_push(message=label):
+        raise RuntimeError(f"cannot create {label} undo entry")
+
+
+def apply(steps):
+    """CANCELLED does not record an undo step. Never undo an unrecorded batch."""
+    global LAST_ERROR
+    settings = bpy.context.preferences.edit
+    if (bpy.context.mode != "OBJECT" or not settings.use_global_undo
+            or settings.undo_steps < 2 or not bpy.ops.ed.undo_push.poll()):
+        raise CommandError("E_CONFLICT", "transaction needs Object Mode and global undo with at least two steps")
+    payload = json.dumps(steps)
+    LAST_ERROR = ""
+    _push("Before bkit transaction")
+    try:
+        result = bpy.ops.bkit.txn_apply(steps_json=payload)
+        if "FINISHED" in result:
+            if bpy.app.background:
+                _push("bkit transaction")
+            return
+        failure = LAST_ERROR or "transaction cancelled"
+    except Exception as exc:
+        failure = str(exc)
+    try:
+        _push("Failed bkit transaction")
+        if not bpy.ops.ed.undo.poll() or "FINISHED" not in bpy.ops.ed.undo():
+            raise RuntimeError("Blender undo unavailable")
+    except Exception as exc:
+        session.mark_edited()
+        raise CommandError("E_ROLLBACK", f"{failure}; check scene before retrying: {exc}") from exc
+    raise CommandError("E_TXN", f"{failure}; rolled back")
 
 
 class BKIT_OT_txn_apply(bpy.types.Operator):
@@ -23,7 +103,7 @@ class BKIT_OT_txn_apply(bpy.types.Operator):
 
     bl_idname = "bkit.txn_apply"
     bl_label = "bkit transaction"
-    bl_options = {"REGISTER", "UNDO"}
+    bl_options = {"INTERNAL", "UNDO"}
 
     steps_json: bpy.props.StringProperty()
 

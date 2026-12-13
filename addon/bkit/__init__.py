@@ -12,6 +12,8 @@ bl_info = {
     "category": "Development",
 }
 
+import os
+
 import bpy
 
 from bkit.executor import Executor
@@ -19,7 +21,6 @@ from bkit.server import Server
 
 _executor = Executor()
 _server: Server | None = None
-_pump_handle = None
 
 
 _last_blend = ""
@@ -56,8 +57,16 @@ def _pump() -> float:
 
 
 def register() -> None:
-    global _server, _pump_handle
-    from bkit import commands, prefs, txn
+    global _server, _last_blend
+    from bkit import commands, prefs, session, txn
+
+    if _server is not None and _server.running:
+        return
+    launch_port = os.environ.pop("BKIT_LAUNCH_PORT", None)
+    if launch_port is not None and (
+        not launch_port.isdecimal() or not 1024 <= int(launch_port) <= 65535
+    ):
+        raise ValueError("BKIT_LAUNCH_PORT must be an integer from 1024 to 65535")
 
     for cls in prefs.CLASSES + txn.CLASSES:
         try:
@@ -73,8 +82,17 @@ def register() -> None:
         options = entry.preferences
         port = int(getattr(options, "port", port) or port)
         token = str(getattr(options, "token", "") or "")
+    if launch_port is not None:
+        port = int(launch_port)
     _server = Server(_executor, port=port, token=token)
     _server.start()
+    try:
+        session.register()
+        if not bpy.app.timers.is_registered(_pump):
+            bpy.app.timers.register(_pump, first_interval=0.05, persistent=True)
+    except Exception:
+        unregister()
+        raise
     from bkit import instances
 
     # bpy.data is a _RestrictData proxy while the add-on registers, so even
@@ -84,26 +102,23 @@ def register() -> None:
         blend_path = bpy.data.filepath
     except Exception:  # noqa: BLE001 - restricted data during register
         blend_path = ""
+    _last_blend = blend_path
     try:
         instances.register(_server.port, {"blend": blend_path})
     except Exception:  # noqa: BLE001 - registry is best effort
         pass
-    _pump_handle = bpy.app.timers.register(_pump, first_interval=0.05, persistent=True)
 
 
 def unregister() -> None:
-    global _server, _pump_handle
-    if _pump_handle is not None:
-        try:
-            bpy.app.timers.unregister(_pump_handle)
-        except (ValueError, RuntimeError):
-            pass
-        _pump_handle = None
+    global _server
     if _server is not None:
         _server.stop()
         _server = None
-    from bkit import instances, prefs, txn
+    if bpy.app.timers.is_registered(_pump):
+        bpy.app.timers.unregister(_pump)
+    from bkit import instances, prefs, session, txn
 
+    session.unregister()
     try:
         instances.unregister()
     except OSError:

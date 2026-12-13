@@ -1,0 +1,38 @@
+# bkit 变更日志
+
+## 未发布 · 2026-12-13 · Blender 协作可靠性
+
+本轮基于 `feat/bkit-full` 的 `a7ce0b5`。插件和桥接协议的版本号仍为 `0.1.0`。使用这批改动时，客户端与 Blender 加载的 `addon/bkit` 应来自同一份代码。
+
+### 现有工作流需要注意的变化
+
+- 用 `bkit_use` 选择 `latest` 会锁定当时的窗口和文件路径。另存为新路径后需要重新选择。传空字符串才会恢复自动选择。
+- `bkit_txn` 默认只预检。实际执行传 `dry_run=false`，要求处于对象模式、启用全局撤销且撤销步数至少为 2。文件保存、渲染等操作应在事务外单独调用。
+- `file.save_as` 写入已有目标必须显式传 `overwrite=true`，即使同时指定 `copy=true`。副本保留当前文件路径。
+- 收到 `E_TIMEOUT` 时检查 `error.state`。`cancelled` 代表命令尚未开始且已取消。`running` 代表仍在执行，先查场景再决定是否重试，尤其要避免重复挤出或复制。
+
+### 13 项修复与验证入口
+
+| 编号 | 改动后的行为 | 回归覆盖 |
+| --- | --- | --- |
+| 01 | 指定目标不存在、路径匹配多个窗口或进程身份不符时，停止转发。连接建立后再核对 PID 和路径 | [窗口路由](tests/test_client_routing.py) |
+| 02 | `file.new` 同时检查 Blender 和插件的未保存状态。等待重载时拒绝新的写命令，执行回调前复核路径、场景和未保存标记 | [文件操作](tests/test_review_domains.py)、[真机回归](tests/blender_reliability_check.py) |
+| 03 | 事务预检修改器引用，支持引用前一步创建的对象。运行失败时尝试回到批次前的状态。单独添加修改器失败也会清理新增项 | [真机回归](tests/blender_reliability_check.py)、[对象操作](tests/test_review_domains.py) |
+| 04 | 另存副本遵守覆盖开关。保存操作被 Blender 取消时返回 `E_OPERATOR` | [文件操作](tests/test_review_domains.py) |
+| 05 | 超时后取消尚在队列中的请求，执行中的请求另行标记。插件停用时清理待执行任务 | [协议与队列](tests/test_protocol.py) |
+| 06 | `bkit_see` 在临时设置采样前保存原值，缺少相机时也不会提前改写采样 | [真机回归](tests/blender_reliability_check.py) |
+| 07 | 预览回执记录实际渲染相机。预览结束后恢复场景原相机 | [真机回归](tests/blender_reliability_check.py) |
+| 08 | 复制前检查目标集合，链接失败清理副本。`verify.exists` 仅认可已链接到当前场景的对象 | [对象操作](tests/test_review_domains.py)、[真机回归](tests/blender_reliability_check.py) |
+| 09 | `object.create` 仅支持 `MESH` 和 `EMPTY`，回报真实类型。相机和灯光分别用 `camera.create` 和 `light.create` | [对象操作](tests/test_review_domains.py) |
+| 10 | `scene.list` 按当前视图层的综合可见性报告 `visible` | [真机回归](tests/blender_reliability_check.py) |
+| 11 | 按回调函数注册和注销 Blender 定时器，避免停用后继续处理队列 | [协议与生命周期](tests/test_protocol.py)、[真机回归](tests/blender_reliability_check.py) |
+| 12 | MCP 查询声明补齐 `geometry`、`neighbors`、`loops`、`connected`、`path` 及 `props` | [客户端测试](tests/test_client_routing.py) |
+| 13 | 启动器以 `sys.ping` 确认服务，向新进程传递指定端口，并按子进程 PID 找到实际监听端口 | [启动器测试](tests/test_client_routing.py) |
+
+### 验证记录
+
+Windows 下 664 项 Python 单测通过。Blender 5.3.0 的 24 个无头脚本均以退出码 0 结束。部分旧脚本会捕获异常并继续运行，复测时还要核对输出。新增的真机回归在 5.1.2 和 5.3.0 无头进程、5.3.0 独立 GUI 中通过。启动器在隔离的 5.3.0 实例完成启动、查询和复用。
+
+`file.new` 回归覆盖了拒绝、排队、阻止后续写入和注销回调，未执行实际重载。若原文件已经处于未保存状态且调用方明确允许丢弃，单个布尔标记无法区分等待期间又发生的手动编辑。
+
+复测命令见 [README](README.md)，参数和错误处理见 [工具说明](docs/07-tools.md)。
