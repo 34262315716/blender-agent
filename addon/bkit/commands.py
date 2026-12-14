@@ -177,7 +177,7 @@ def _query_one(args: dict, cache: dict) -> dict:
                 for m in obj.modifiers
             ],
         }
-    if target == "object" and what in ("neighbors", "loops", "connected", "path", "mesh_quality"):
+    if target == "object" and what in ("neighbors", "loops", "connected", "path", "mesh_quality", "uv_quality"):
         name = args.get("name")
         if not isinstance(name, str) or not name:
             raise CommandError("E_BAD_ARGS", "name is required")

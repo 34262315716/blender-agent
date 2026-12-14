@@ -491,6 +491,11 @@ class _BmeshOps:
         return None
 
     @staticmethod
+    def convex_hull(mesh, input=None, **kwargs):
+        # Fake keeps the input geometry; real Blender builds the hull faces.
+        return {"geom": list(input or []), "geom_interior": [], "geom_unused": []}
+
+    @staticmethod
     def collapse(mesh, edges=None, uvs=False, **kwargs):
         for edge in edges or []:
             first, second = int(edge[0]), int(edge[1])
@@ -858,6 +863,7 @@ class FakeMesh:
 
 MODIFIER_ATTRS = {
     "BEVEL": {"width": 0.1, "segments": 1, "affect": "EDGES"},
+    "DECIMATE": {"ratio": 0.5, "use_collapse_triangulate": False},
     "BOOLEAN": {"object": None, "collection": None, "operation": "DIFFERENCE",
                 "solver": "EXACT"},
     "MIRROR": {"mirror_object": None, "merge_threshold": 0.001},
@@ -1478,6 +1484,9 @@ class FakeObject:
         clone.hide_viewport = self.hide_viewport
         clone.hide_render = self.hide_render
         clone.hide_select = self.hide_select
+        # Real Blender registers a copied object in bpy.data.objects; keep the
+        # fake consistent so reset_scene() clears it and conflict checks see it.
+        _DATA.objects._items.append(clone)
         return clone
 
     def closest_point_on_mesh(self, point, distance=None):

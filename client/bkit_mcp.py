@@ -76,8 +76,8 @@ CONTENT_DIRS = {
 _QUERY_FIELDS = {
     "target": {"type": "string", "enum": ["scene", "object"]},
     "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
-                                        "vertices", "geometry", "mesh_quality", "surface_relation",
-                                        "neighbors", "loops", "connected", "path"]},
+                                        "vertices", "geometry", "mesh_quality", "uv_quality",
+                                        "surface_relation", "neighbors", "loops", "connected", "path"]},
     "props": {"type": "object", "description": "Topology options go here. vertices supports source ORIGINAL/EVALUATED, space LOCAL/WORLD, and axis + min/max filtering. surface_relation requires other and accepts direction/support_tolerance/support_fraction/support_normal_dot."},
     "name": {"type": "string", "description": "Required for object queries."},
     "limit": {"type": "integer", "minimum": 1},

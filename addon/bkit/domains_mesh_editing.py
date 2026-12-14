@@ -946,6 +946,185 @@ def _mesh_quality(mesh: Any, topology: Topology, props: dict) -> dict:
     }
 
 
+def _uv_loop_indices(polygon: Any) -> list[int]:
+    indices = getattr(polygon, "loop_indices", None)
+    if indices is not None:
+        return [int(index) for index in indices]
+    start = int(getattr(polygon, "loop_start", 0))
+    total = int(getattr(polygon, "loop_total", len(polygon.vertices)))
+    return list(range(start, start + total))
+
+
+def _uv_polygon_points(mesh: Any, polygon: Any, uv_data: Any) -> list[tuple[float, float]]:
+    points = []
+    for loop_index in _uv_loop_indices(polygon):
+        uv = uv_data[loop_index].uv
+        points.append((float(uv[0]), float(uv[1])))
+    return points
+
+
+def _uv_triangles(points: list[tuple[float, float]]) -> list:
+    triangles = []
+    if len(points) < 3:
+        return triangles
+    first = points[0]
+    for index in range(1, len(points) - 1):
+        triangles.append((first, points[index], points[index + 1]))
+    return triangles
+
+
+def _uv_triangle_area(triangle: Any) -> float:
+    (ax, ay), (bx, by), (cx, cy) = triangle
+    return abs((bx - ax) * (cy - ay) - (by - ay) * (cx - ax)) * 0.5
+
+
+def _polygon_area_3d(mesh: Any, polygon: Any) -> float:
+    if hasattr(polygon, "area"):
+        try:
+            value = float(polygon.area)
+            if math.isfinite(value):
+                return value
+        except (TypeError, ValueError):
+            pass
+    points = [_co(mesh.vertices[int(vertex)]) for vertex in polygon.vertices]
+    if len(points) < 3:
+        return 0.0
+    normal = [0.0, 0.0, 0.0]
+    for position, point in enumerate(points):
+        following = points[(position + 1) % len(points)]
+        normal[0] += (point[1] - following[1]) * (point[2] + following[2])
+        normal[1] += (point[2] - following[2]) * (point[0] + following[0])
+        normal[2] += (point[0] - following[0]) * (point[1] + following[1])
+    return math.sqrt(sum(value * value for value in normal)) * 0.5
+
+
+def _triangles_separated(first: Any, second: Any) -> bool:
+    """2D SAT with a small tolerance so shared edges do not count as overlap."""
+    for triangle in (first, second):
+        for index in range(3):
+            x1, y1 = triangle[index]
+            x2, y2 = triangle[(index + 1) % 3]
+            ax, ay = y2 - y1, x1 - x2
+            if ax == 0.0 and ay == 0.0:
+                continue
+            first_proj = [p[0] * ax + p[1] * ay for p in first]
+            second_proj = [p[0] * ax + p[1] * ay for p in second]
+            if max(first_proj) <= min(second_proj) + 1e-9 or max(second_proj) <= min(first_proj) + 1e-9:
+                return True
+    return False
+
+
+def _uv_quality(mesh: Any, props: dict) -> dict:
+    layers = getattr(mesh, "uv_layers", None)
+    if layers is None or len(layers) == 0:
+        raise CommandError("E_BAD_ARGS", "mesh has no UV layer")
+    layer_name = props.get("uv_layer")
+    if layer_name is not None:
+        if not isinstance(layer_name, str) or not layer_name:
+            raise CommandError("E_BAD_ARGS", "uv_layer must be a non-empty string")
+        layer = layers.get(layer_name) if hasattr(layers, "get") else None
+        if layer is None:
+            raise CommandError("E_NOT_FOUND", f"no UV layer named {layer_name!r}")
+    else:
+        layer = getattr(layers, "active", None) or layers[0]
+    resolution = props.get("resolution", 1024)
+    if isinstance(resolution, bool) or not isinstance(resolution, (int, float)):
+        raise CommandError("E_BAD_ARGS", "resolution must be a positive number")
+    if not math.isfinite(float(resolution)) or float(resolution) <= 0:
+        raise CommandError("E_BAD_ARGS", "resolution must be a positive number")
+    resolution = float(resolution)
+    sample_limit = props.get("sample_limit", 20)
+    if (isinstance(sample_limit, bool) or not isinstance(sample_limit, int)
+            or not 0 <= sample_limit <= 100):
+        raise CommandError("E_BAD_ARGS", "sample_limit must be an integer within 0..100")
+    uv_data = layer.data
+    polygons = list(mesh.polygons)
+    parent = list(range(len(polygons)))
+
+    def find(item: int) -> int:
+        while parent[item] != item:
+            parent[item] = parent[parent[item]]
+            item = parent[item]
+        return item
+
+    def union(left: int, right: int) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    vertex_owner: dict[tuple[int, float, float], int] = {}
+    uv_area = 0.0
+    densities: list[float] = []
+    triangles: list = []
+    for face_index, polygon in enumerate(polygons):
+        points = _uv_polygon_points(mesh, polygon, uv_data)
+        for vertex_index, point in zip(polygon.vertices, points):
+            key = (int(vertex_index), round(point[0], 6), round(point[1], 6))
+            owner = vertex_owner.get(key)
+            if owner is None:
+                vertex_owner[key] = face_index
+            else:
+                union(owner, face_index)
+        face_triangles = _uv_triangles(points)
+        face_uv_area = sum(_uv_triangle_area(triangle) for triangle in face_triangles)
+        uv_area += face_uv_area
+        area_3d = _polygon_area_3d(mesh, polygon)
+        if area_3d > 1e-12 and face_uv_area > 0.0:
+            densities.append(math.sqrt(face_uv_area / area_3d) * resolution)
+        for triangle in face_triangles:
+            triangles.append((face_index, triangle))
+    islands = len({find(index) for index in range(len(polygons))})
+
+    cell_size = 0.125
+    cells: dict[tuple[int, int], list[int]] = {}
+    bounds = []
+    for triangle_index, (_face, triangle) in enumerate(triangles):
+        xs = [point[0] for point in triangle]
+        ys = [point[1] for point in triangle]
+        bounds.append((min(xs), max(xs), min(ys), max(ys)))
+        for cell_x in range(math.floor(min(xs) / cell_size), math.floor(max(xs) / cell_size) + 1):
+            for cell_y in range(math.floor(min(ys) / cell_size), math.floor(max(ys) / cell_size) + 1):
+                cells.setdefault((cell_x, cell_y), []).append(triangle_index)
+    pairs: set[tuple[int, int]] = set()
+    for members in cells.values():
+        if len(members) < 2:
+            continue
+        for left in range(len(members)):
+            first = members[left]
+            face_a, tri_a = triangles[first]
+            for right in range(left + 1, len(members)):
+                second = members[right]
+                face_b, tri_b = triangles[second]
+                if face_a == face_b:
+                    continue
+                a = bounds[first]
+                b = bounds[second]
+                if a[1] < b[0] - 1e-9 or b[1] < a[0] - 1e-9 or a[3] < b[2] - 1e-9 or b[3] < a[2] - 1e-9:
+                    continue
+                if _triangles_separated(tri_a, tri_b):
+                    continue
+                pairs.add((min(face_a, face_b), max(face_a, face_b)))
+    overlap_faces = {face for pair in pairs for face in pair}
+    density_summary = None
+    if densities:
+        density_summary = {"min": min(densities), "max": max(densities),
+                           "mean": sum(densities) / len(densities)}
+    return {
+        "uv_layer": layer.name,
+        "resolution": resolution,
+        "polygons": len(polygons),
+        "islands": islands,
+        "uv_area": round(uv_area, 9),
+        "texel_density": density_summary,
+        "overlaps": {
+            "face_pairs": len(pairs),
+            "faces": len(overlap_faces),
+            "samples": [list(pair) for pair in sorted(pairs)[:sample_limit]],
+            "truncated": len(pairs) > sample_limit,
+        },
+    }
+
+
 def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> dict:
     mesh = _mesh(obj)
     collections = {"faces": mesh.polygons, "edges": mesh.edges}
@@ -979,6 +1158,8 @@ def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> 
 
 def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
     mesh = _mesh(obj)
+    if what == "uv_quality":
+        return {"name": _mesh_name(obj), "what": what, **_uv_quality(mesh, props)}
     if what == "mesh_quality":
         if getattr(mesh, "is_editmode", False):
             raise CommandError("E_CONFLICT", "leave edit mode before measuring quality")

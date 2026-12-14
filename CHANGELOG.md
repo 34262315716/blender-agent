@@ -1,5 +1,12 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-14 · UV 检查、LOD 与碰撞代理
+
+- `bkit_query` 新增 `what="uv_quality"`：按 UV 层统计岛数、UV 面积、面级 texel density（min/max/mean）与重叠面对（空间哈希 + 2D 三角形相交判定，共边不算重叠）。`props` 支持 `uv_layer`、`resolution`（默认 1024）、`sample_limit`。
+- `meshx.lod {levels, ratios}`：复制对象并用 Decimate 修改器烘焙出 `<名字>_LOD1..n`，原对象不变。
+- `meshx.collision_proxy {mode, ratio, collection}`：HULL 凸包或 DECIMATE 简化生成 `<名字>_COL`，放进 `COL_Collision`（不存在则创建）。
+- 单测 724 项通过（新增 13 项 `tests/test_uv_lod_proxy.py`）；真机 [tests/blender_uv_lod_proxy_check.py](tests/blender_uv_lod_proxy_check.py) 在 Blender 5.3.0 通过。
+
 ## 未发布 · 2026-12-14 · bkit 0.2.0 与能力缺口补全
 
 - Blender 3D 视图新增 bkit 侧栏面板，显示监听状态、端口、最近 MCP 请求和请求数，并提供服务启动/停止控制。

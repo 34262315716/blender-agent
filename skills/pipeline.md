@@ -103,7 +103,7 @@ camera.set name=CAM_Hero active=true
 | 装配：浮空/穿插/支撑 | `bkit_verify ground_gap / surface_overlap / surface_relation` | ✅ |
 | 面数预算 | `bkit_query object.get` 读面数 | ✅ |
 | 灯光/曝光/剪影对照 | `bkit_see` 出图对比参考 | ✅ |
-| UV 岛重叠率、Texel Density | 需脚本 | ❌ 需脚本/人工 |
+| UV 岛重叠率、Texel Density | `bkit_query what=uv_quality`（共边不算重叠；镜像等故意重叠需人工判断） | ✅ |
 | 引擎导入验证 | 需目标引擎 | ❌ 需目标引擎 |
 
 ## 禁止

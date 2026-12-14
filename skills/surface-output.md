@@ -64,7 +64,7 @@ bkit 动词：`uv.mark_seam` / `uv.clear_seam` / `uv.unwrap {method, margin}` / 
 - 可见面密度一致
 - 接缝藏在看不到的地方
 - 岛在 0–1 内（或已分配 UDIM）
-- **岛重叠率、texel 密度**：bkit 没有直接查询，需脚本/人工验证——别假装通过
+- **岛重叠率、texel 密度**：`bkit_query what=uv_quality {uv_layer, resolution}` 返回 `islands`、`texel_density`（min/max/mean）与 `overlaps`（重叠面对数、样例）。共边不算重叠；镜像等故意重叠要人工判断
 
 ## 二、灯光
 
@@ -173,7 +173,9 @@ UE 注意：1 Blender 单位导出后可能变 1cm 的 100 倍，按项目确认
 - UV 列表有目标层，`bkit_query` 能读
 - 渲染图：`bkit_see` 出图对照参考
 - 导出：`io.export` 返回 bytes > 0，目标程序能打开
-- 不能查的（UV 重叠率、引擎导入）标明「需脚本/人工/目标引擎」
+- LOD：`meshx.lod {levels:3}` 生成 `<名字>_LOD1..n`（ratio 默认 0.5/0.25/0.125，可用 `ratios` 覆盖）
+- 碰撞代理：`meshx.collision_proxy {mode:"HULL"|"DECIMATE", ratio:0.2}` 生成 `<名字>_COL`，放进 `COL_Collision`
+- 不能查的（引擎导入等）标明「需脚本/人工/目标引擎」
 
 ## 禁止
 

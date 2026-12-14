@@ -374,6 +374,7 @@ def install():
         original_from_pydata(self, verts, edges, faces)
         loops = []
         for polygon in self.polygons:
+            polygon.loop_indices = list(range(len(loops), len(loops) + len(polygon.vertices)))
             for vertex_index in polygon.vertices:
                 loops.append(FakeLoop(vertex_index))
         self.loops = loops

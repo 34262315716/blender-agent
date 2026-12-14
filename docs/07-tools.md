@@ -52,7 +52,10 @@
 }}
 ```
 
-`bkit_query` 的 `what` 还支持 `faces`、`edges`、`neighbors`、`loops`、`connected`、`path`。拓扑查询参数放入 `props`。`scene.list` 的 `visible` 表示当前视图层的可见性。
+`bkit_query` 的 `what` 还支持 `faces`、`edges`、`neighbors`、`loops`、`connected`、`path`、`vertices`、`mesh_quality`、`uv_quality`、`surface_relation`。拓扑与质量查询参数放入 `props`。`scene.list` 的 `visible` 表示当前视图层的可见性。
+
+- `uv_quality`：读指定或当前 UV 层，返回 `islands`、`uv_area`、`texel_density`（min/max/mean，`resolution` 默认 1024）和 `overlaps`（重叠面对数、涉及面数、样例）。共边不算重叠；回执是近似检测，镜像等故意重叠需人工判断。
+- `meshx.lod {levels:3}` 生成 `<名字>_LOD1..n`（默认 ratio 0.5/0.25/0.125，可用 `ratios` 覆盖），`meshx.collision_proxy {mode:"HULL"|"DECIMATE"}` 生成 `<名字>_COL` 并放进 `COL_Collision`。
 
 `scene.list` 和 `object.geometry` 都按 `limit` / `offset` 分页。`scene.list` 返回 `offset` 和 `next_offset`（最后一页为 `null`）；`object.geometry` 用单一游标跨面与边，翻页拼接与一次读完一致，末页之后返回空集。
 

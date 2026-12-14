@@ -25,6 +25,14 @@
 
 实现与验收限制见 [工具说明](07-tools.md) 及 `tests/blender_capability_gaps_check.py`、`tests/blender_polyline_check.py`、`tests/blender_result_check.py`。
 
+## 后续补齐（2026-12-14）
+
+| 能力 | 命令 | 验证 |
+| --- | --- | --- |
+| UV 岛与重叠检查、texel density | ✅ `bkit_query what=uv_quality` | `tests/test_uv_lod_proxy.py`、`tests/blender_uv_lod_proxy_check.py` |
+| LOD 生成 | ✅ `meshx.lod {levels, ratios}` | 同上 |
+| 碰撞代理（凸包 / 简化） | ✅ `meshx.collision_proxy {mode, ratio, collection}` | 同上 |
+
 ## 清理失效条目
 
 已核对 `object.empty_image`、`object.set_visible`、`mesh.circle`、`mesh.rip`、`mesh.spin`、`scene.cursor`、`transform.snap`、关联复制和衰减编辑。旧清单中这些项已具备对应命令。`meshx.subdivide` 的 `cuts` 范围为 0 至 10。历史批次见 [09 建模能力记录](09-todo-gaps.md)。

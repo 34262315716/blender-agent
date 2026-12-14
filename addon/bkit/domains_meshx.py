@@ -603,6 +603,138 @@ def _set_origin(obj: Any, props: dict) -> dict:
             "location": [float(value) for value in obj.location]}
 
 
+MAX_LOD_LEVELS = 6
+
+
+def _decimate_copy(obj: Any, name: str, ratio: float, collection: Any = None) -> Any:
+    """Copy obj, link it, and bake a Decimate modifier at the given ratio."""
+    copy = obj.copy()
+    if copy.data is not None:
+        copy.data = obj.data.copy()
+    copy.name = name
+    if collection is not None:
+        collection.objects.link(copy)
+    else:
+        _link_like(obj, copy)
+    modifier = copy.modifiers.new("bkit_decimate", "DECIMATE")
+    modifier.ratio = ratio
+    # The copy must be linked into a collection before the depsgraph evaluates
+    # its modifier; an unlinked copy evaluates to its base mesh unchanged.
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    getter = getattr(copy, "evaluated_get", None)
+    evaluated = getter(depsgraph) if callable(getter) else copy
+    mesh = bpy.data.meshes.new_from_object(evaluated, preserve_all_data_layers=True,
+                                           depsgraph=depsgraph)
+    mesh.name = name
+    copy.modifiers.remove(modifier)
+    previous = copy.data
+    copy.data = mesh
+    if previous is not None and previous.users == 0:
+        bpy.data.meshes.remove(previous)
+    return copy
+
+
+def _object_exists(name: str) -> bool:
+    if bpy.data.objects.get(name) is not None:
+        return True
+    return any(obj.name == name for obj in bpy.context.scene.objects)
+
+
+def _link_like(obj: Any, copy: Any) -> None:
+    collections = list(obj.users_collection) or [bpy.context.scene.collection]
+    for collection in collections:
+        collection.objects.link(copy)
+
+
+def _lod(obj: Any, props: dict) -> dict:
+    levels = _int_prop(props, "levels", 3, 1, MAX_LOD_LEVELS)
+    ratios = props.get("ratios")
+    if ratios is None:
+        ratios = [0.5 ** index for index in range(1, levels + 1)]
+    else:
+        if not isinstance(ratios, (list, tuple)) or len(ratios) != levels:
+            raise CommandError("E_BAD_ARGS", "ratios must be a list with exactly 'levels' entries")
+        checked = []
+        for index, value in enumerate(ratios):
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise CommandError("E_BAD_ARGS", f"ratios[{index}] must be a number")
+            checked.append(float(value))
+        ratios = checked
+    for index, ratio in enumerate(ratios, 1):
+        if not math.isfinite(ratio) or not 0.0 < ratio < 1.0:
+            raise CommandError("E_BAD_ARGS", f"ratios[{index - 1}] must be in (0, 1), not {ratio!r}")
+    names = [f"{obj.name}_LOD{index}" for index in range(1, levels + 1)]
+    for name in names:
+        if _object_exists(name):
+            raise CommandError("E_CONFLICT", f"an object named {name!r} already exists")
+    before = _counts(obj.data)
+    lods = []
+    for index, (name, ratio) in enumerate(zip(names, ratios), 1):
+        copy = _decimate_copy(obj, name, ratio)
+        copy.data.name = name
+        lods.append({"name": copy.name, "index": index, "ratio": ratio,
+                     **_counts(copy.data)})
+    return {"source": obj.name, "before": before, "lods": lods}
+
+
+def _hull_mesh(obj: Any, name: str) -> Any:
+    mesh = bmesh.new()
+    try:
+        for vertex in obj.data.vertices:
+            mesh.verts.new(vertex.co)
+        mesh.verts.ensure_lookup_table()
+        result = bmesh.ops.convex_hull(mesh, input=list(mesh.verts))
+        interior = result.get("geom_interior", []) if isinstance(result, dict) else []
+        if interior:
+            bmesh.ops.delete(mesh, geom=interior, context="VERTS")
+        data = bpy.data.meshes.new(name)
+        mesh.to_mesh(data)
+        data.update()
+        return data
+    finally:
+        mesh.free()
+
+
+def _collection_get_or_create(name: str) -> Any:
+    collection = bpy.data.collections.get(name)
+    if collection is not None:
+        return collection
+    collection = bpy.data.collections.new(name)
+    bpy.context.scene.collection.children.link(collection)
+    return collection
+
+
+def _collision_proxy(obj: Any, props: dict) -> dict:
+    mode = str(props.get("mode", "HULL")).upper()
+    if mode not in ("HULL", "DECIMATE"):
+        raise CommandError("E_BAD_ARGS", f"mode must be HULL or DECIMATE, not {mode!r}")
+    ratio = _float_prop(props, "ratio", 0.2)
+    if not math.isfinite(ratio) or not 0.0 < ratio <= 1.0:
+        raise CommandError("E_BAD_ARGS", "ratio must be in (0, 1]")
+    collection_name = str(props.get("collection", "COL_Collision"))
+    if not collection_name:
+        raise CommandError("E_BAD_ARGS", "collection must be a non-empty string")
+    name = f"{obj.name}_COL"
+    if _object_exists(name):
+        raise CommandError("E_CONFLICT", f"an object named {name!r} already exists")
+    collection = _collection_get_or_create(collection_name)
+    if mode == "HULL":
+        mesh = _hull_mesh(obj, name)
+        proxy = bpy.data.objects.new(name, mesh)
+        proxy.location = list(obj.location)
+        proxy.rotation_euler = list(obj.rotation_euler)
+        proxy.scale = list(obj.scale)
+        collection.objects.link(proxy)
+    else:
+        proxy = _decimate_copy(obj, name, ratio, collection=collection)
+        mesh = proxy.data
+    mesh.name = name
+    return {"source": obj.name, "proxy": proxy.name, "mode": mode, "ratio": ratio,
+            "collection": collection.name, "verts": len(mesh.vertices),
+            "faces": len(mesh.polygons)}
+
+
 def _meshx_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "mode":
         return _mode_verb(props, target)
@@ -625,6 +757,10 @@ def _meshx_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return _set_origin(obj, props)
     if verb == "separate":
         return _separate(obj, props)
+    if verb == "lod":
+        return _lod(obj, props)
+    if verb == "collision_proxy":
+        return _collision_proxy(obj, props)
     raise CommandError("E_BAD_ARGS", f"unsupported meshx verb {verb!r}")
 
 
@@ -643,6 +779,8 @@ DOMAINS: dict[str, dict] = {
             "set_origin": {"type": Str},
             "join": {"objects": Any_, "name": Str},
             "separate": {"type": Str, "faces": Any_},
+            "lod": {"levels": Int, "ratios": Any_},
+            "collision_proxy": {"mode": Str, "ratio": Float, "collection": Str},
             "primitives": {"shape": Str, "name": Str, "size": Float, "segments": Int,
                            "rings": Int, "subdivisions": Int, "minor_radius": Float,
                            "radius2": Float, "depth": Float, "cap": Bool,
