@@ -67,7 +67,7 @@ depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
 5. meshx.shade smooth=true
 ~~~
 
-人类用双击 G 沿边推点（bkit 无顶点滑动，见缺口），AI 直接给坐标。
+可用 `mesh.slide {edge, verts:[一个端点], factor:0..1}` 沿边滑动耳朵边界点；factor=1 会与另一端点重合，但不会焊接。也可直接给坐标。
 
 ### 4. 身子：细分 1 → 挤腿/手 → 镜像
 
@@ -135,7 +135,6 @@ depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 顶点滑动（双击 G） | 已知边端点时计算位移，再用 `mesh.transform` | 当前不支持直接按沿边比例滑动 |
-| 按 X 坐标筛选半边顶点 | 用已知的原始顶点坐标计算索引 | 修改拓扑后需重新确认索引，不能沿用旧列表 |
+| 不规则网格按 X 坐标筛半边顶点 | 用 `bkit_query what=vertices` 配 `source:"ORIGINAL"`、`space`、`axis`、`min/max` 和分页，再将索引交给 `mesh.delete` | 每次拓扑修改后重新查询；EVALUATED 顶点索引不可直接用于编辑 |
 
 参考图用 `object.empty_image`，单独隐藏用 `object.set_visible`，圆环化用 `mesh.circle`。

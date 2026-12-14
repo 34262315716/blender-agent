@@ -228,7 +228,7 @@ class SnapSpaceTest(unittest.TestCase):
 
     def test_snap_is_in_the_transform_catalog(self):
         props = domains.catalog("transform", "snap")["props"]
-        self.assertEqual(sorted(props), ["axis", "grid_size", "mode", "space", "to"])
+        self.assertEqual(sorted(props), ["align_axis", "axis", "grid_size", "mode", "space", "to"])
 
 
 class ObjectCreateShapeTest(unittest.TestCase):

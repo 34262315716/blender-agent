@@ -128,7 +128,15 @@ class TransformSnapTest(SnapTestCase):
     def test_snap_is_in_the_transform_catalog(self):
         self.assertIn("snap", domains.catalog("transform")["verbs"])
         props = domains.catalog("transform", "snap")["props"]
-        self.assertEqual(sorted(props), ["axis", "grid_size", "mode", "space", "to"])
+        self.assertEqual(sorted(props), ["align_axis", "axis", "grid_size", "mode", "space", "to"])
+
+    def test_invalid_alignment_does_not_move_object(self):
+        self.empty("Mover", [1, 2, 3])
+        for props in ({"align_axis": "X"}, {"mode": "SURFACE", "align_axis": "W"},
+                      {"mode": "SURFACE", "axis": "Y", "align_axis": "-Z"}):
+            with self.assertRaises(CommandError):
+                call("Mover", "transform", "snap", props)
+            self.assertEqual(self.location("Mover"), [1, 2, 3])
 
 
 class TransformSnapErrorTest(SnapTestCase):

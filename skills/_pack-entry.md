@@ -6,21 +6,24 @@ description: bkit 插件（Blender 与 AI 的命令桥）的建模技能包，9 
 # bkit 技能包
 
 bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。需要一起撤销的操作可放入同一笔事务。
-本包按主题拆成 9 张分卡，**先判断任务落哪张，再读那张**；不要一上来把九张全读完。
+本包按主题拆成 9 张分卡，**先判断任务落哪张，再读那张**；不要一上来把九张全读完。当前工具清单共 12 个。
 
 ## 工具面
 
 | 工具 | 作用 |
 |---|---|
 | `bkit_catalog` | 查域 / 动词 / 参数 schema（别凭记忆猜参数） |
-| `bkit_query` | 读取场景、对象、修改器、拓扑邻接、面几何和世界空间边界 `bounds` |
+| `bkit_query` | 读取场景、对象、修改器、拓扑、顶点、网格质量、表面关系和世界空间边界 `bounds` |
 | `bkit_edit` | 一个对象 × 一个动词 |
 | `bkit_txn` | 每批最多 32 步，默认预检，`dry_run=false` 才执行 |
-| `bkit_verify` | exists / modifier / dimension / location / count / material / ground_gap / surface_overlap |
+| `bkit_verify` | 对象与修改器判据、尺寸/位置/材质、ground_gap / surface_overlap / surface_relation / mesh_quality |
 | `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径） |
 | `bkit_instances` / `bkit_use` | 多个 Blender 窗口时选目标 |
 | `bkit_skill` / `bkit_content` | 读取分卡、命令集、角色或工作流 |
 | `bkit_exec` | 运行 Python，默认关闭 |
+| `bkit_result` | 按请求 ID 取回超时后仍在运行的长任务结果 |
+
+在 Blender 3D 视图按 `N` 打开 `bkit` 页签，可看 bridge 监听状态、端口和最近 MCP 请求。监听状态表示服务已就绪；MCP 请求按次建立连接。
 
 ## 开始写入前
 
@@ -32,7 +35,7 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 
 | 卡 | 什么时候读 |
 |---|---|
-| `mesh-editing` | 改网格拓扑：选择 / 挤出（区域·沿法线·各自）/ 内插 / 倒角 / 环切 / 融并 / 断开 rip / 删面 / 填充 / 桥接 / 圆环化 / 衰减变换 |
+| `mesh-editing` | 改网格拓扑：选择 / 挤出（区域·沿法线·各自·流形）/ 面内折线切割 / 沿边滑点 / 内插 / 倒角 / 环切 / 融并 / 断开 rip / 删面 / 填充 / 桥接 / 圆环化 / 衰减变换；查询顶点坐标与网格质量 |
 | `modifiers` | 修改器栈：细分 / 实体化 / 倒角 / 布尔 / 阵列 / 晶格 / 置换 / 简易形变 / 蒙皮；栈顺序与应用方法 |
 | `curve-modeling` | 曲线做管子、藤蔓、弯叶；父子级成树；蒙皮修改器长分叉 |
 | `character-modeling` | 按参考图做角色：细分摆形、删半边、镜像、配件按头对称、曲线尾巴 |

@@ -2,7 +2,7 @@
 
 让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
-> 2026-12-13 · **41 个域 / 691 个单元测试 / 11 个 MCP 工具**。本次修复和复测范围见 [变更日志](CHANGELOG.md)。世界空间边界、间隙和相交检测示例见 [装配测量](docs/07-tools.md#装配测量)。
+> 2026-12-14 · **bkit 0.2.0 / 41 个域 / 710 个单元测试 / 12 个 MCP 工具**。本轮修复和 Blender 5.3.0 复测范围见 [变更日志](CHANGELOG.md)。世界空间装配测量与网格关系查询见 [工具说明](docs/07-tools.md)。
 
 ## 为什么重造
 
@@ -25,6 +25,7 @@ addon/bkit/           Blender 侧（安装为 add-on）
   commands.py         命令分发、查询、验收与预览
   txn.py              事务预检与撤销
   session.py          插件未保存标记与延迟重载
+  ui.py               3D 视图侧栏里的监听状态、最近请求和服务控制
   assembly.py         世界空间边界和网格表面相交检测
   instances.py        Blender 实例登记
   protocol.py         4 字节长度前缀 + JSON
@@ -36,6 +37,8 @@ docs/                 调研、协议设计、工具说明和能力记录
 ```
 
 ## 跑起来
+
+启用 add-on 后，在 3D 视图按 `N`，打开 **bkit** 页签。面板显示 bridge 是否监听、端口、最近一次 MCP 请求和累计请求数；这里显示的是服务状态，MCP 每次调用会单独建立连接。
 
 以下 PowerShell 命令在插件仓库根目录执行。多窗口作业先用 MCP 的 `bkit_instances` 列出候选窗口，再用 `bkit_use` 锁定目标。独立 CLI 使用自己的 `--port` 参数。
 

@@ -110,6 +110,8 @@ class RoutingTest(unittest.TestCase):
         self.assertEqual(schema["properties"]["props"]["type"], "object")
         for what in ("geometry", "neighbors", "loops", "connected", "path"):
             self.assertIn(what, schema["properties"]["what"]["enum"])
+        result_schema = next(t["inputSchema"] for t in mcp.TOOLS if t["name"] == "bkit_result")
+        self.assertEqual(result_schema["required"], ["request_id"])
         args = {"target": "object", "name": "Cube", "what": "path", "props": {"start": 1}}
         self.assertFalse(self.tool("bkit_query", **args)["isError"])
         self.assertEqual(self.other.calls[0]["args"], args)

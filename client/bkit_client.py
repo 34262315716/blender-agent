@@ -141,11 +141,21 @@ class Client:
         request = {"id": uuid.uuid4().hex, "cmd": cmd, "args": args or {}}
         if self.token:
             request["token"] = self.token
-        send(self._sock, request)
-        while True:
-            response = recv(self._sock)
-            if response.get("id") == request["id"]:
-                return response
+        try:
+            send(self._sock, request)
+            while True:
+                response = recv(self._sock)
+                if response.get("id") == request["id"]:
+                    return response
+        except TimeoutError:
+            # A partial frame leaves this connection unusable. The command may
+            # already have been accepted, so return its id for a new connection.
+            self._sock.close()
+            self._sock = None
+            response = _protocol.error(request["id"], "E_TIMEOUT",
+                                       "Socket timed out. Check sys.result before retrying.")
+            response["error"].update(state="unknown", request_id=request["id"])
+            return response
 
 
 def _triplet(text: str) -> list[float]:
@@ -158,7 +168,7 @@ def _triplet(text: str) -> list[float]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="talk to a running bkit bridge")
     parser.add_argument("cmd", help="command name, e.g. sys.ping or scene.list")
-    parser.add_argument("value", nargs="?", default="", help="object name for object.* commands")
+    parser.add_argument("value", nargs="?", default="", help="object name or original request id for sys.result")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--token", default="")
@@ -169,6 +179,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     payload: dict = {}
+    if args.cmd == "sys.result":
+        payload["request_id"] = args.value
     if args.cmd.startswith("object."):
         payload["name"] = args.value
     if args.location is not None:

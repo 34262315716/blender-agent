@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import sys
 import threading
 import time
@@ -40,6 +41,22 @@ class ProtocolTest(unittest.TestCase):
         body = b"not json"
         with self.assertRaises(protocol.ProtocolError):
             protocol.decode(body)
+
+    def test_client_timeout_returns_original_request_id_and_closes_connection(self):
+        from bkit_client import Client
+
+        client_sock, peer_sock = socket.socketpair()
+        client = Client()
+        client._sock = client_sock
+        client_sock.settimeout(0.02)
+        try:
+            response = client.call("test.slow")
+            self.assertEqual(response["error"]["code"], "E_TIMEOUT")
+            self.assertEqual(response["error"]["state"], "unknown")
+            self.assertTrue(response["id"])
+            self.assertIsNone(client._sock)
+        finally:
+            peer_sock.close()
 
 
 class ServerTest(unittest.TestCase):
@@ -105,6 +122,62 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "E_TIMEOUT")
         self.assertEqual(response["error"]["state"], "running")
         self.assertIn("Do not retry", response["error"]["message"])
+
+    def test_running_request_result_can_be_retrieved_without_reexecution(self):
+        release = threading.Event()
+        calls = []
+
+        def delayed_write(args):
+            calls.append(args["value"])
+            release.wait(3)
+            return {"written": True}
+
+        self.executor.register("test.delayed_write", delayed_write)
+        self.server.exec_timeout = 0.05
+        stop, thread = self._pump_forever()
+        request = {"id": "stable-request-id", "cmd": "test.delayed_write",
+                   "args": {"value": 42}}
+        try:
+            initial = self.server._dispatch(request)
+            self.assertEqual(initial["error"]["state"], "running")
+            self.assertEqual(initial["error"]["request_id"], request["id"])
+            self.assertEqual(calls, [42])
+
+            pending = self.server._dispatch({
+                "id": "poll-1", "cmd": "sys.result",
+                "args": {"request_id": request["id"]},
+            })
+            self.assertEqual(pending["error"]["code"], "E_PENDING")
+            self.assertEqual(pending["error"]["request_id"], request["id"])
+
+            release.set()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                result = self.server._dispatch({
+                    "id": "poll-2", "cmd": "sys.result",
+                    "args": {"request_id": request["id"]},
+                })
+                if result["ok"]:
+                    break
+                time.sleep(0.01)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result["result"]["response"]["ok"])
+            self.assertEqual(result["result"]["response"]["result"], {"written": True})
+
+            duplicate = self.server._dispatch(request)
+            self.assertTrue(duplicate["ok"], duplicate)
+            self.assertEqual(duplicate["result"], {"written": True})
+            self.assertEqual(calls, [42])
+        finally:
+            release.set()
+            stop.set()
+            thread.join(timeout=2)
+
+    def test_result_unknown_or_expired_id_is_not_found(self):
+        response = self.server._dispatch({
+            "id": "poll", "cmd": "sys.result", "args": {"request_id": "missing"},
+        })
+        self.assertEqual(response["error"]["code"], "E_NOT_FOUND")
 
     def test_queued_timeout_never_executes(self):
         from bkit_client import Client

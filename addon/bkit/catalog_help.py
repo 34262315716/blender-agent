@@ -11,7 +11,8 @@ from bkit import domains_sculpt as sculpt, domains_stage as stage, plan
 # Only declare stable add-on defaults. Omission can also mean "leave unchanged"
 # or "ask Blender", neither of which is a literal default.
 _OPTIONS = {
-    "transform.snap": dict(mode=d.SNAP_MODES, axis=d.SNAP_AXES, space=d.SNAP_SPACES),
+    "transform.snap": dict(mode=d.SNAP_MODES, axis=d.SNAP_AXES, space=d.SNAP_SPACES,
+                           align_axis=d.ALIGN_AXES),
     "modifier.add": dict(type=sorted(d.MODIFIER_TYPES)),
     "object.create": dict(type=("MESH", "EMPTY"), shape=d.SHAPE_NAMES),
     "object.parent": dict(parent_type=plan.PARENT_TYPES),
@@ -183,6 +184,7 @@ _HELP = {
     "transform.snap.space": "Coordinate space for grid rounding and axis locking.",
     "transform.snap.to": "Reference mesh name, required for VERTEX and SURFACE.",
     "transform.snap.axis": "Move only along this axis, or ALL for unrestricted movement.",
+    "transform.snap.align_axis": "Optional signed local axis to point along the evaluated surface normal. Requires SURFACE and axis ALL.",
     "transform.apply.scale": "Bake scale into the mesh.",
     "transform.apply.location": "Bake translation into the mesh.",
     "transform.apply.rotation": "Bake rotation into the mesh.",
@@ -190,7 +192,7 @@ _HELP = {
     "object.create.verts": "Local XYZ triples or a flat XYZ array. Overrides primitive generation.",
     "object.create.faces": "Lists of at least three distinct indices into verts.",
     "object.create.edges": "Pairs of indices into verts.",
-    "mesh.extrude.offset": "Local displacement. ALONG_NORMAL uses its length (0.1 if omitted). Other modes default to zero displacement.",
+    "mesh.extrude.offset": "Local displacement. ALONG_NORMAL uses its length (0.1 if omitted). MANIFOLD requires a nonzero offset.",
     "mesh.bevel.width": "Bevel offset in local mesh units.",
     "mesh.bevel.segments": "Number of segments across the bevel.",
     "mesh.inset.thickness": "Inset distance in local mesh units.",
@@ -203,6 +205,14 @@ _HELP = {
     "mesh.transform.matrix": "4x4 local transformation matrix.",
     "mesh.bisect.plane_co": "Local point on the cutting plane.",
     "mesh.bisect.plane_no": "Nonzero local plane normal.",
+    "mesh.extrude.mode": "MANIFOLD extrudes a connected partial face region on a closed mesh.",
+    "mesh.free_cut.face": "Face index from bkit_query what=faces; requery after topology edits.",
+    "mesh.free_cut.start_vert": "Boundary vertex index of the selected face.",
+    "mesh.free_cut.end_vert": "Different boundary vertex index of the selected face.",
+    "mesh.free_cut.points": "One to 128 ordered local XYZ bend points inside the selected planar face; endpoints are the selected boundary vertices.",
+    "mesh.slide.edge": "Edge index from bkit_query what=edges.",
+    "mesh.slide.verts": "Exactly one endpoint vertex index of the edge.",
+    "mesh.slide.factor": "Interpolation factor from the selected endpoint to the opposite endpoint, 0..1.",
     "mesh.set_skin_vertex.radius": "Positive [x,y] radii. Add a SKIN modifier first.",
     "meshx.loop_cut.at": "Fraction along the local bounding extent of the selected axis.",
     "meshx.subdivide.cuts": "Cuts per edge, 0..10.",
@@ -217,6 +227,7 @@ _HELP = {
 }
 
 _REQUIRED = {
+    "mesh.free_cut": "face start_vert end_vert points", "mesh.slide": "edge verts factor",
     "operator.call": "name", "modifier.add": "type", "modifier.set": "name", "modifier.apply": "name",
     "modifier.remove": "name", "modifier.move": "name index", "object.rename": "name",
     "object.parent": "parent", "object.empty_image": "path", "material.assign": "name",
@@ -257,6 +268,9 @@ _EXAMPLES = {
     "mesh.merge": ("Cube", dict(mode="CENTER", verts=[0, 1])),
     "mesh.spin": ("Cube", dict(axis="Z", faces=[0], steps=8, angle=180)),
     "mesh.bisect": ("Cube", dict(plane_co=[0, 0, 0], plane_no=[0, 0, 1])),
+    "mesh.free_cut": ("Panel", dict(face=0, start_vert=0, end_vert=2,
+                                   points=[[0.5, 0.35, 0], [1, 0.5, 0]])),
+    "mesh.slide": ("Cube", dict(edge=0, verts=[0], factor=0.5)),
     "meshx.primitives": ("Ring", dict(shape="torus", segments=48)),
     "meshx.loop_cut": ("Cube", dict(axis="Z", at=0.5)),
     "meshx.subdivide": ("Cube", dict(cuts=2)),

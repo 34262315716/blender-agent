@@ -13,7 +13,7 @@ from bkit.assembly import Assembly
 from bkit.executor import Executor
 from bkit.protocol import MAX_FRAME, CommandError
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 
 def _object(name: str) -> Any:
@@ -154,6 +154,17 @@ def _query_one(args: dict, cache: dict) -> dict:
             cache["assembly"] = Assembly()
         return {"name": name, "what": what, "space": "WORLD", "evaluated": True,
                 **cache["assembly"].bounds(name)}
+    if target == "object" and what == "surface_relation":
+        name = args.get("name")
+        props = args.get("props", {})
+        if not isinstance(props, dict):
+            raise CommandError("E_BAD_ARGS", "props must be an object")
+        other = props.get("other")
+        if not isinstance(other, str) or not other:
+            raise CommandError("E_BAD_ARGS", "surface_relation needs props.other")
+        if "assembly" not in cache:
+            cache["assembly"] = Assembly()
+        return cache["assembly"].surface_relation(name, other, props)
     if target == "object" and what == "modifiers":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -166,7 +177,7 @@ def _query_one(args: dict, cache: dict) -> dict:
                 for m in obj.modifiers
             ],
         }
-    if target == "object" and what in ("neighbors", "loops", "connected", "path"):
+    if target == "object" and what in ("neighbors", "loops", "connected", "path", "mesh_quality"):
         name = args.get("name")
         if not isinstance(name, str) or not name:
             raise CommandError("E_BAD_ARGS", "name is required")
@@ -174,6 +185,22 @@ def _query_one(args: dict, cache: dict) -> dict:
         if not isinstance(props, dict):
             raise CommandError("E_BAD_ARGS", "props must be an object")
         return domains_mesh_editing.query(_object(name), what, props, cache)
+    if target == "object" and what == "vertices":
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        limit = args.get("limit", 200)
+        offset = args.get("offset", 0)
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise CommandError("E_BAD_ARGS", "limit must be a positive integer")
+        if limit > 5000:
+            raise CommandError("E_BAD_ARGS", "limit must be at most 5000")
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise CommandError("E_BAD_ARGS", "offset must be a non-negative integer")
+        props = args.get("props", {})
+        if not isinstance(props, dict):
+            raise CommandError("E_BAD_ARGS", "props must be an object")
+        return domains_mesh_editing.vertex_query(_object(name), props, limit, offset)
     if target == "object" and what == "geometry":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -262,7 +289,7 @@ def _vec3_close(actual: Any, expected: Any, tolerance: float) -> tuple[bool, lis
 
 
 CHECKS = ("exists", "modifier", "dimension", "location", "count", "material",
-          "ground_gap", "surface_overlap")
+          "ground_gap", "surface_overlap", "surface_relation", "mesh_quality")
 
 
 def _distance(value, field):
@@ -278,6 +305,42 @@ def _distance(value, field):
 
 def _assembly_check(assembly, check, tolerance):
     target = check.get("target")
+    if check["kind"] == "surface_relation":
+        other = check.get("other")
+        expected = check.get("expected")
+        if not isinstance(expected, dict) or not expected:
+            raise CommandError("E_BAD_ARGS", "surface_relation expected must be a non-empty object")
+        actual = assembly.surface_relation(target, other, check)
+        allowed = {"surface_distance", "intersects", "target_contains_other",
+                   "other_contains_target", "supported"}
+        unknown = set(expected) - allowed
+        if unknown:
+            raise CommandError("E_BAD_ARGS", f"unsupported surface_relation expectations: {sorted(unknown)}")
+        failures = {}
+        for key, value in expected.items():
+            actual_value = (actual["surface_distance"] if key == "surface_distance"
+                            else actual["containment"].get(key)
+                            if key in ("target_contains_other", "other_contains_target")
+                            else actual["support"]["supported"] if key == "supported"
+                            else actual["intersects"])
+            if key == "surface_distance":
+                wanted = _distance(value, f"expected.{key}")
+                tol = _distance(check.get("tolerance", tolerance), "tolerance")
+                if tol < 0:
+                    raise CommandError("E_BAD_ARGS", "tolerance must be non-negative")
+                if abs(actual_value - wanted) > tol:
+                    failures[key] = {"expected": wanted, "actual": actual_value,
+                                     "delta": actual_value - wanted}
+            else:
+                if not isinstance(value, bool):
+                    raise CommandError("E_BAD_ARGS", f"expected.{key} must be boolean")
+                if actual_value is None:
+                    failures[key] = {"expected": value, "actual": None,
+                                     "reason": "containment requires a closed evaluated mesh"}
+                elif actual_value != value:
+                    failures[key] = {"expected": value, "actual": actual_value}
+        return dict(status="pass" if not failures else "fail", other=other,
+                    expected=expected, failures=failures, actual=actual)
     if check["kind"] == "surface_overlap":
         expected = check.get("expected", False)
         if not isinstance(expected, bool):
@@ -311,6 +374,7 @@ def cmd_verify(args: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "tolerance must be non-negative")
     assembly = None
     scene_names = None
+    mesh_cache = {}
     results = []
     for index, check in enumerate(checks):
         if not isinstance(check, dict):
@@ -319,10 +383,27 @@ def cmd_verify(args: dict) -> dict:
         target = check.get("target", "")
         entry = {"index": index, "kind": kind, "target": target}
         try:
-            if kind in ("ground_gap", "surface_overlap"):
+            if kind in ("ground_gap", "surface_overlap", "surface_relation"):
                 if assembly is None:
                     assembly = Assembly()
                 entry.update(_assembly_check(assembly, check, tolerance))
+            elif kind == "mesh_quality":
+                obj = _object(target)
+                props = {key: check[key] for key in (
+                    "source", "area_epsilon", "sample_limit") if key in check}
+                quality = domains_mesh_editing.query(obj, "mesh_quality", props, mesh_cache)
+                limits = {}
+                for metric in ("boundary_edges", "non_manifold_edges", "loose_edges",
+                               "isolated_vertices", "zero_area_faces"):
+                    limit_name = f"max_{metric}"
+                    limit = check.get(limit_name, 0)
+                    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+                        raise CommandError("E_BAD_ARGS", f"{limit_name} must be a non-negative integer")
+                    limits[metric] = limit
+                failures = {metric: detail["count"] for metric, detail in quality.items()
+                            if metric in limits and detail["count"] > limits[metric]}
+                entry.update(status="pass" if not failures else "fail",
+                             limits=limits, failures=failures, quality=quality)
             elif kind == "count":
                 expected = check.get("expected")
                 actual = len(bpy.context.scene.objects)

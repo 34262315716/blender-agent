@@ -44,6 +44,9 @@ VERBS: dict[str, dict] = {
     "bridge": {"edges_a": Any_, "edges_b": Any_, "segments": Int},
     "bisect": {"plane_co": Vec3, "plane_no": Vec3, "clear_inner": Bool,
                "clear_outer": Bool},
+    "free_cut": {"face": Int, "start_vert": Int, "end_vert": Int,
+                 "points": Any_},
+    "slide": {"edge": Int, "verts": Any_, "factor": Float},
     "circle": {"verts": Any_, "radius": Float},
     "transform": {"verts": Any_, "matrix": Any_, "center": Vec3,
                   "falloff_radius": Float, "falloff_type": Str,
@@ -822,6 +825,127 @@ def _edge_geometry(mesh: Any, index: int) -> dict:
             "length": round(length, 9)}
 
 
+def vertex_query(obj: Any, props: dict, limit: int = 200, offset: int = 0) -> dict:
+    """Page original or evaluated vertex coordinates with an optional axis filter."""
+    source = str(props.get("source", "ORIGINAL")).upper()
+    space = str(props.get("space", "LOCAL")).upper()
+    if source not in ("ORIGINAL", "EVALUATED"):
+        raise CommandError("E_BAD_ARGS", "source must be ORIGINAL or EVALUATED")
+    if space not in ("LOCAL", "WORLD"):
+        raise CommandError("E_BAD_ARGS", "space must be LOCAL or WORLD")
+    axis = props.get("axis")
+    if axis is not None:
+        axis = str(axis).upper()
+        if axis not in ("X", "Y", "Z"):
+            raise CommandError("E_BAD_ARGS", "axis must be X, Y or Z")
+    low, high = props.get("min"), props.get("max")
+    for key, value in (("min", low), ("max", high)):
+        if value is not None:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise CommandError("E_BAD_ARGS", f"{key} must be a finite number")
+            if not math.isfinite(float(value)):
+                raise CommandError("E_BAD_ARGS", f"{key} must be a finite number")
+    if (low is not None or high is not None) and axis is None:
+        raise CommandError("E_BAD_ARGS", "axis is required with min or max")
+    if low is not None and high is not None and float(low) > float(high):
+        raise CommandError("E_BAD_ARGS", "min must not exceed max")
+
+    if getattr(_mesh(obj), "is_editmode", False):
+        raise CommandError("E_CONFLICT", "leave edit mode before reading vertices")
+    mesh_obj = obj
+    if source == "EVALUATED":
+        mesh_obj = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
+    mesh = getattr(mesh_obj, "data", None)
+    vertices = getattr(mesh, "vertices", None)
+    if vertices is None:
+        raise CommandError("E_BAD_ARGS", f"{_mesh_name(obj)!r} has no mesh vertices")
+    matrix = mesh_obj.matrix_world
+    axis_index = ("X", "Y", "Z").index(axis) if axis else None
+    items = []
+    total = 0
+    end = offset + limit
+    filtered = low is not None or high is not None
+    if not filtered:
+        total = len(vertices)
+    indices = range(len(vertices)) if filtered else range(offset, min(end, total))
+    for index in indices:
+        vertex = vertices[index]
+        coordinate = [float(value) for value in vertex.co]
+        if space == "WORLD":
+            coordinate = [float(value) for value in matrix @ Vector(coordinate)]
+        if axis_index is not None:
+            value = coordinate[axis_index]
+            if low is not None and value < float(low):
+                continue
+            if high is not None and value > float(high):
+                continue
+        if not filtered or offset <= total < end:
+            items.append({"index": index, "co": coordinate})
+        if filtered:
+            total += 1
+    return {"name": _mesh_name(obj), "what": "vertices", "source": source,
+            "index_source": source, "editable": source == "ORIGINAL",
+            "space": space, "axis": axis, "min": low, "max": high,
+            "total": total, "offset": offset, "items": items}
+
+
+def _mesh_quality(mesh: Any, topology: Topology, props: dict) -> dict:
+    area_epsilon = props.get("area_epsilon", 1e-12)
+    if isinstance(area_epsilon, bool) or not isinstance(area_epsilon, (int, float)):
+        raise CommandError("E_BAD_ARGS", "area_epsilon must be a finite number >= 0")
+    area_epsilon = float(area_epsilon)
+    if not math.isfinite(area_epsilon) or area_epsilon < 0:
+        raise CommandError("E_BAD_ARGS", "area_epsilon must be a finite number >= 0")
+    sample_limit = props.get("sample_limit", 20)
+    if (isinstance(sample_limit, bool) or not isinstance(sample_limit, int)
+            or not 0 <= sample_limit <= 100):
+        raise CommandError("E_BAD_ARGS", "sample_limit must be an integer within 0..100")
+
+    edge_faces = [len(faces) for faces in topology.edge_faces]
+    counts = {
+        "boundary_edges": sum(count == 1 for count in edge_faces),
+        "non_manifold_edges": sum(count > 2 for count in edge_faces),
+        "loose_edges": sum(count == 0 for count in edge_faces),
+        "isolated_vertices": sum(not edges for edges in topology.v_edges),
+    }
+    samples = {
+        "boundary_edges": [i for i, count in enumerate(edge_faces) if count == 1],
+        "non_manifold_edges": [i for i, count in enumerate(edge_faces) if count > 2],
+        "loose_edges": [i for i, count in enumerate(edge_faces) if count == 0],
+        "isolated_vertices": [i for i, edges in enumerate(topology.v_edges) if not edges],
+    }
+    zero_area_faces = []
+    for index, polygon in enumerate(mesh.polygons):
+        if hasattr(polygon, "area"):
+            if not math.isfinite(polygon.area) or polygon.area <= area_epsilon:
+                zero_area_faces.append(index)
+            continue
+        points = [_co(mesh.vertices[int(vertex)]) for vertex in polygon.vertices]
+        if len(points) < 3:
+            area = 0.0
+        else:
+            normal = [0.0, 0.0, 0.0]
+            for position, point in enumerate(points):
+                following = points[(position + 1) % len(points)]
+                normal[0] += (point[1] - following[1]) * (point[2] + following[2])
+                normal[1] += (point[2] - following[2]) * (point[0] + following[0])
+                normal[2] += (point[0] - following[0]) * (point[1] + following[1])
+            area = math.sqrt(sum(value * value for value in normal)) * 0.5
+        if not math.isfinite(area) or area <= area_epsilon:
+            zero_area_faces.append(index)
+    counts["zero_area_faces"] = len(zero_area_faces)
+    samples["zero_area_faces"] = zero_area_faces
+    return {
+        "counts": {"vertices": len(mesh.vertices), "edges": len(mesh.edges),
+                   "faces": len(mesh.polygons)},
+        **{name: {"count": count, "samples": samples[name][:sample_limit],
+                  "truncated": count > sample_limit}
+           for name, count in counts.items()},
+        "area_epsilon": area_epsilon,
+        "area_space": "LOCAL",
+    }
+
+
 def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> dict:
     mesh = _mesh(obj)
     collections = {"faces": mesh.polygons, "edges": mesh.edges}
@@ -855,6 +979,14 @@ def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> 
 
 def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
     mesh = _mesh(obj)
+    if what == "mesh_quality":
+        if getattr(mesh, "is_editmode", False):
+            raise CommandError("E_CONFLICT", "leave edit mode before measuring quality")
+        source = str(props.get("source", "ORIGINAL")).upper()
+        if source not in ("ORIGINAL", "EVALUATED"):
+            raise CommandError("E_BAD_ARGS", "source must be ORIGINAL or EVALUATED")
+        if source == "EVALUATED":
+            mesh = _mesh(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
     # Keep at most one graph, including for linked duplicates. Never retain
     # Blender data across commands, where a user may have changed the mesh.
     topology = cache.get("topology") if cache is not None else None
@@ -874,6 +1006,10 @@ def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
         return _connected(topology)
     if what == "path":
         return _path(topology, props)
+    if what == "mesh_quality":
+        return {"name": _mesh_name(obj), "what": what, "source": source,
+                "index_source": source, "editable": source == "ORIGINAL",
+                **_mesh_quality(mesh, topology, props)}
     raise CommandError("E_BAD_ARGS", f"unsupported topology query {what!r}")
 
 
@@ -1141,6 +1277,175 @@ def _bisect(obj: Any, props: dict) -> dict:
             "after": _counts(obj.data), "cut_verts": cut_verts}
 
 
+def _free_cut(obj: Any, props: dict) -> dict:
+    """Split one face from boundary vertex to boundary vertex via a polyline."""
+    face_index = props.get("face")
+    start_index = props.get("start_vert")
+    end_index = props.get("end_vert")
+    raw_points = props.get("points")
+    for name, value in (("face", face_index), ("start_vert", start_index),
+                        ("end_vert", end_index)):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise CommandError("E_BAD_ARGS", f"{name} must be a non-negative vertex/face index")
+    if start_index == end_index:
+        raise CommandError("E_BAD_ARGS", "start_vert and end_vert must differ")
+    if not isinstance(raw_points, list) or len(raw_points) > 128:
+        raise CommandError("E_BAD_ARGS", "points must contain 1..128 local XYZ bend points")
+    if not raw_points:
+        raise CommandError("E_BAD_ARGS", "free_cut needs at least one bend point")
+    points = []
+    for position, raw in enumerate(raw_points):
+        if (not isinstance(raw, (list, tuple)) or len(raw) != 3
+                or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                       or not math.isfinite(value) for value in raw)):
+            raise CommandError("E_BAD_ARGS", f"points[{position}] must be three finite numbers")
+        points.append(Vector(raw))
+
+    before = _counts(_mesh(obj))
+    with _bmesh(obj) as bm:
+        bm.verts.index_update()
+        if face_index >= len(bm.faces):
+            raise CommandError("E_BAD_ARGS", f"face {face_index} is out of range")
+        if start_index >= len(bm.verts) or end_index >= len(bm.verts):
+            raise CommandError("E_BAD_ARGS", "endpoint vertex index is out of range")
+        face = bm.faces[face_index]
+        start, end = bm.verts[start_index], bm.verts[end_index]
+        if start not in face.verts or end not in face.verts:
+            raise CommandError("E_BAD_ARGS", "both endpoints must be vertices of the selected face")
+        if len(face.verts) < 3 or face.normal.length_squared <= 1e-20:
+            raise CommandError("E_BAD_ARGS", "selected face must have a valid plane")
+        origin = face.verts[0].co.copy()
+        normal = face.normal.normalized()
+        scale = max((vertex.co - origin).length for vertex in face.verts)
+        tolerance = max(scale, 1.0) * 1e-6
+        for vertex in face.verts:
+            if abs((vertex.co - origin).dot(normal)) > tolerance:
+                raise CommandError("E_BAD_ARGS", "selected face is not planar within tolerance")
+        for position, point in enumerate(points):
+            if abs((point - origin).dot(normal)) > tolerance:
+                raise CommandError("E_BAD_ARGS", f"points[{position}] is outside the face plane")
+
+        tangent = (face.verts[1].co - origin).normalized()
+        bitangent = normal.cross(tangent).normalized()
+        polygon_2d = [((vertex.co - origin).dot(tangent),
+                       (vertex.co - origin).dot(bitangent)) for vertex in face.verts]
+        projected = [((point - origin).dot(tangent),
+                      (point - origin).dot(bitangent)) for point in points]
+
+        def inside(point):
+            x, y = point
+            contained = False
+            for index, (x1, y1) in enumerate(polygon_2d):
+                x2, y2 = polygon_2d[(index + 1) % len(polygon_2d)]
+                if (y1 > y) != (y2 > y):
+                    crossing = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                    if x < crossing:
+                        contained = not contained
+            return contained
+
+        for position, point_2d in enumerate(projected):
+            if not inside(point_2d):
+                raise CommandError(
+                    "E_BAD_ARGS", f"points[{position}] must lie strictly inside the selected face")
+
+        path_2d = [((start.co - origin).dot(tangent),
+                    (start.co - origin).dot(bitangent)), *projected,
+                   ((end.co - origin).dot(tangent),
+                    (end.co - origin).dot(bitangent))]
+        def cross2(first, second):
+            return first[0] * second[1] - first[1] * second[0]
+
+        for segment_index, (first, second) in enumerate(zip(path_2d, path_2d[1:])):
+            direction = (second[0] - first[0], second[1] - first[1])
+            if direction[0] * direction[0] + direction[1] * direction[1] <= tolerance * tolerance:
+                raise CommandError("E_BAD_ARGS", f"polyline segment {segment_index} is too short")
+            cuts = [0.0, 1.0]
+            for edge_index, edge_start in enumerate(polygon_2d):
+                edge_end = polygon_2d[(edge_index + 1) % len(polygon_2d)]
+                edge_direction = (edge_end[0] - edge_start[0],
+                                  edge_end[1] - edge_start[1])
+                denominator = (direction[0] * edge_direction[1]
+                               - direction[1] * edge_direction[0])
+                if abs(denominator) <= 1e-12:
+                    continue
+                delta = (edge_start[0] - first[0], edge_start[1] - first[1])
+                t = (delta[0] * edge_direction[1]
+                     - delta[1] * edge_direction[0]) / denominator
+                u = (delta[0] * direction[1] - delta[1] * direction[0]) / denominator
+                if 0.0 < t < 1.0 and 0.0 <= u <= 1.0:
+                    cuts.append(t)
+            cuts = sorted(set(cuts))
+            for left, right in zip(cuts, cuts[1:]):
+                t = (left + right) * 0.5
+                point = (first[0] + direction[0] * t,
+                         first[1] + direction[1] * t)
+                if not inside(point):
+                    raise CommandError(
+                        "E_BAD_ARGS",
+                        f"polyline segment {segment_index} leaves the selected face")
+
+        for first_index in range(len(path_2d) - 1):
+            a, b = path_2d[first_index:first_index + 2]
+            ab = (b[0] - a[0], b[1] - a[1])
+            for second_index in range(first_index + 2, len(path_2d) - 1):
+                c, d = path_2d[second_index:second_index + 2]
+                cd = (d[0] - c[0], d[1] - c[1])
+                ac = (c[0] - a[0], c[1] - a[1])
+                denominator = cross2(ab, cd)
+                if abs(denominator) <= 1e-12:
+                    continue
+                t = cross2(ac, cd) / denominator
+                u = cross2(ac, ab) / denominator
+                if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
+                    raise CommandError("E_BAD_ARGS", "polyline must not self-intersect")
+
+        try:
+            bmesh.utils.face_split(face, start, end, coords=points, use_exist=False)
+        except (ValueError, RuntimeError) as exc:
+            raise CommandError("E_BAD_ARGS", f"polyline cannot split this face: {exc}") from exc
+        if len(bm.faces) != before["faces"] + 1:
+            raise CommandError("E_INTERNAL", "polyline cut did not create exactly two face regions")
+        bm.normal_update()
+    return {"object": _mesh_name(obj), "face": face_index,
+            "start_vert": start_index, "end_vert": end_index,
+            "bends": len(points), "before": before,
+            "after": _counts(obj.data)}
+
+
+def _slide(obj: Any, props: dict) -> dict:
+    """Move one endpoint vertex along a specified edge by a 0..1 factor."""
+    edge_index = props.get("edge")
+    factor = props.get("factor")
+    if isinstance(edge_index, bool) or not isinstance(edge_index, int) or edge_index < 0:
+        raise CommandError("E_BAD_ARGS", "edge must be a non-negative edge index")
+    if isinstance(factor, bool) or not isinstance(factor, (int, float)):
+        raise CommandError("E_BAD_ARGS", "factor must be a finite number in 0..1")
+    factor = float(factor)
+    if not math.isfinite(factor) or not 0.0 <= factor <= 1.0:
+        raise CommandError("E_BAD_ARGS", "factor must be a finite number in 0..1")
+    with _bmesh(obj) as bm:
+        bm.edges.ensure_lookup_table()
+        bm.verts.ensure_lookup_table()
+        if edge_index >= len(bm.edges):
+            raise CommandError("E_BAD_ARGS", f"edge {edge_index} is out of range")
+        edge = bm.edges[edge_index]
+        bm.verts.index_update()
+        chosen = _indices(props.get("verts"), len(bm.verts), "verts")
+        if len(chosen) != 1:
+            raise CommandError("E_BAD_ARGS", "slide needs exactly one endpoint in verts")
+        moving = bm.verts[chosen[0]]
+        if moving not in edge.verts:
+            raise CommandError("E_BAD_ARGS", "verts must contain one endpoint of edge")
+        target = edge.verts[1] if moving is edge.verts[0] else edge.verts[0]
+        before = tuple(float(value) for value in moving.co)
+        moving.co = moving.co.lerp(target.co, factor)
+        after = tuple(float(value) for value in moving.co)
+        target_co = tuple(float(value) for value in target.co)
+    return {"object": _mesh_name(obj), "edge": edge_index, "vert": chosen[0],
+            "factor": factor, "before": list(before), "after": list(after),
+            "target": list(target_co)}
+
+
 def _polygon_normal(points: list[tuple[float, float, float]]) -> tuple:
     """Newell normal of one polygon (the fake polygons carry no normal field)."""
     normal = [0.0, 0.0, 0.0]
@@ -1271,6 +1576,8 @@ _HANDLERS = {
     "grid_fill": _grid_fill,
     "bridge": _bridge,
     "bisect": _bisect,
+    "free_cut": _free_cut,
+    "slide": _slide,
     "circle": _circle,
     "transform": _transform,
     "merge": _merge,
@@ -1287,7 +1594,7 @@ def install(entry: dict) -> dict:
     entry["verbs"].update(VERBS)
     entry["label"] = ("Mesh topology edits: extrude (region/normal/individual), "
                       "bevel/inset/triangulate, selection sets, delete, rip, spin, "
-                      "bisect, circle, fill/grid_fill/bridge, local transform with "
+                      "bisect/free_cut/slide, circle, fill/grid_fill/bridge, local transform with "
                       "falloff, merge")
     fallback = entry["apply"]
 

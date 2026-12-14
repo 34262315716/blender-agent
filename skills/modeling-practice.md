@@ -122,10 +122,11 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 旋转对齐目标朝向 | `transform.snap` 只吸附**位置**，不改朝向 | 需要「贴到面上并转正」时**做不了**，自己算欧拉角 |
-| 交互式 knife | `mesh.bisect` 能切一整刀（平面），不能自由画线 | 自由线切割**做不了** |
+| 跨多个面连续的 knife | `mesh.free_cut` 可在单个共面多边形内，从边界到边界切 1–128 个折点 | 跨面路径仍不支持；分面处理或重建网格 |
 
 原缺口里「应用修改器 / 删除 / 父子级 / 吸附 / 旋绕 / 参考图 empty / 3D 光标 / 断开 rip / 衰减编辑 / LoopTools 圆环」**均已补**，可直接用。
+
+`transform.snap` 的 `SURFACE` 模式可用 `align_axis` 让物体指定的带正负号局部轴贴合法线；要求 `axis="ALL"`。对有约束的物体、非普通父级类型或带 delta 位移/旋转的物体会拒绝执行。
 
 ## 附：练习验收清单
 

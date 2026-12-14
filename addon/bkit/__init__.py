@@ -5,10 +5,10 @@ from __future__ import annotations
 bl_info = {
     "name": "bkit Bridge",
     "author": "bkit",
-    "version": (0, 1, 0),
+    "version": (0, 2, 0),
     "blender": (5, 0, 0),
-    "location": "Edit > Preferences > Add-ons",
-    "description": "Loopback JSON command bridge for agent control",
+    "location": "View3D > Sidebar > bkit",
+    "description": "Loopback JSON command bridge with visible connection status",
     "category": "Development",
 }
 
@@ -56,9 +56,9 @@ def _pump() -> float:
     return 0.02
 
 
-def register() -> None:
+def start_server() -> None:
     global _server, _last_blend
-    from bkit import commands, prefs, session, txn
+    from bkit import commands, prefs, session
 
     if _server is not None and _server.running:
         return
@@ -68,12 +68,6 @@ def register() -> None:
     ):
         raise ValueError("BKIT_LAUNCH_PORT must be an integer from 1024 to 65535")
 
-    for cls in prefs.CLASSES + txn.CLASSES:
-        try:
-            bpy.utils.register_class(cls)
-        except (RuntimeError, ValueError):
-            # Hot reload: the class is already registered; carry on.
-            pass
     commands.register(_executor)
     entry = bpy.context.preferences.addons.get(__package__)
     port = 9878
@@ -91,7 +85,8 @@ def register() -> None:
         if not bpy.app.timers.is_registered(_pump):
             bpy.app.timers.register(_pump, first_interval=0.05, persistent=True)
     except Exception:
-        unregister()
+        stop_server()
+        session.unregister()
         raise
     from bkit import instances
 
@@ -109,21 +104,48 @@ def register() -> None:
         pass
 
 
-def unregister() -> None:
+def stop_server() -> None:
     global _server
     if _server is not None:
         _server.stop()
         _server = None
     if bpy.app.timers.is_registered(_pump):
         bpy.app.timers.unregister(_pump)
-    from bkit import instances, prefs, session, txn
+    from bkit import instances
 
-    session.unregister()
     try:
         instances.unregister()
     except OSError:
         pass
-    for cls in reversed(prefs.CLASSES + txn.CLASSES):
+
+
+def register() -> None:
+    from bkit import prefs, txn, ui
+
+    classes = prefs.CLASSES + txn.CLASSES + ui.CLASSES
+    for cls in prefs.CLASSES + txn.CLASSES + ui.CLASSES:
+        try:
+            bpy.utils.register_class(cls)
+        except (RuntimeError, ValueError):
+            # Hot reload: the class is already registered; carry on.
+            pass
+    try:
+        start_server()
+    except Exception:
+        for cls in reversed(classes):
+            try:
+                bpy.utils.unregister_class(cls)
+            except RuntimeError:
+                pass
+        raise
+
+
+def unregister() -> None:
+    stop_server()
+    from bkit import prefs, session, txn, ui
+
+    session.unregister()
+    for cls in reversed(prefs.CLASSES + txn.CLASSES + ui.CLASSES):
         try:
             bpy.utils.unregister_class(cls)
         except RuntimeError:

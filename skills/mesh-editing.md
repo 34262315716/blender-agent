@@ -22,6 +22,7 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 ### 1. 先查拓扑，再动手
 
 ~~~text
+bkit_query target=object what=vertices name=对象 props={"source":"ORIGINAL","space":"WORLD","axis":"Z","min":0}  # 坐标筛选，可分页
 bkit_query target=object what=faces    name=对象 limit=500     # 面索引 + 顶点
 bkit_query target=object what=edges    name=对象 limit=500     # 边索引 + 顶点
 bkit_query target=object what=geometry name=对象               # 面中心/面积/法线
@@ -32,6 +33,9 @@ bkit_query target=object what=path      name=对象 face_a=3 face_b=9  # 最短�
 ~~~
 
 `neighbors/loops/connected/path` 的参数名以 `bkit_catalog` 为准（快照未列全，调用前查一次）。
+`vertices` 支持 `source=ORIGINAL|EVALUATED`、`space=LOCAL|WORLD`、`axis` 配合 `min/max` 筛选；`limit/offset` 可分页。只有 `ORIGINAL` 的索引可用于编辑。`mesh_quality` 可查边界边、非流形边、游离边、孤立顶点和零面积面。
+
+`surface_relation` 可估算两个表面的距离、相交、包含与方向性支撑；开网格的包含结果为 `null`，支撑估计不代表稳定。
 
 ### 2. 选择：用 mesh.select 落地
 
@@ -49,6 +53,9 @@ bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # �
 | 挤出（区域） | `mesh.extrude {offset:[0,0,0.3], faces:[...]}` | REGION：一坨；offset 米；faces 可省（全选） |
 | 挤出（沿法线） | `mesh.extrude {mode:"ALONG_NORMAL", offset:[0,0,0.3], faces:[...]}` | 每个面沿自己法线推，offset 只取长度（可省=0.1） |
 | 挤出（各自独立） | `mesh.extrude {mode:"INDIVIDUAL", offset:[...], faces:[...]}` | 每个面自己一团，不共享边 |
+| 流形挤出 | `mesh.extrude {mode:"MANIFOLD", offset:[...], faces:[...]}` | 闭合网格上的一个连通部分面集；offset 必须非零 |
+| 沿边滑点 | `mesh.slide {edge:12, verts:[一个端点], factor:0.5}` | `factor` 范围 0..1；1 会与另一端点重合，但不会焊接 |
+| 面内折线切割 | `mesh.free_cut {face:0, start_vert:0, end_vert:2, points:[[...]]}` | 单个共面多边形内，从边界到边界；1–128 个局部坐标折点 |
 | 断开撕开 | `mesh.rip {verts:[...]}` 或 `{edges:[...]}` | 优先给 verts（自动取相邻边）；**单条边真机 no-op**，看返回的 `split` 布尔确认有没有撕开 |
 | 旋绕复制 | `mesh.spin {center:[x,y,z], axis:"Z", steps:7, angle:350}` | 绕轴扫掠；angle 给**度**；steps 是复制份数（≤256） |
 | 平面切分 | `mesh.bisect {plane_co:[0,0,0], plane_no:[0,0,1]}` | 平刀切一刀；`clear_inner`/`clear_outer` 删掉一侧 |
@@ -154,9 +161,8 @@ bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[.
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 切刀 knife（K） | 无动词；`meshx.loop_cut` 只能切整圈 | 自由线切割**做不了**，改重建网格 |
+| 跨多个面连续切刀（K） | `mesh.free_cut` 只支持单个共面多边形内、边界到边界的折线 | 跨面路径仍不支持；拆成单面切割或重建网格 |
 | 挤出到光标（Extrude to Cursor） | `scene.cursor` 设光标 + `mesh.extrude` 算向量偏移 | 交互式拖拽**做不了**，但坐标能算 |
-| 流形挤出（Extrude Manifold） | `mode` 只支持 REGION / ALONG_NORMAL / INDIVIDUAL | 需要自动合并相交面时**做不了**，用布尔近似 |
 | `meshx.subdivide` 的 cuts 上限 | 未确认；大数值前先小样试（cut=10 已知可用） | 超过上限改用 `mesh.insert` 系列或多段做 |
 
 其余原缺口（选择集、删除、填充、山格、桥接、局部顶点、融并、环切、邻接查询、面几何）**均已补**，直接用上面命令。

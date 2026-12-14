@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "addon"))
@@ -439,6 +440,101 @@ class GeometryQueryTest(MeshEditingCase):
         with self.assertRaises(CommandError) as caught:
             meshx("Cube", "recalc_normals", {"flip": "yes"})
         self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
+
+class MeshQualityQueryTest(MeshEditingCase):
+    def test_closed_cube_has_no_reported_defects(self):
+        self.cube()
+        result = query("Cube", "mesh_quality")
+        self.assertEqual(result["counts"], {"vertices": 8, "edges": 12, "faces": 6})
+        for name in ("boundary_edges", "non_manifold_edges", "loose_edges",
+                     "isolated_vertices", "zero_area_faces"):
+            self.assertEqual(result[name]["count"], 0, name)
+
+    def test_open_cube_reports_boundary_edges(self):
+        self.make("Open", CUBE_VERTS, CUBE_FACES[:-1])
+        result = query("Open", "mesh_quality")
+        self.assertEqual(result["boundary_edges"]["count"], 4)
+        self.assertEqual(len(result["boundary_edges"]["samples"]), 4)
+        self.assertEqual(result["non_manifold_edges"]["count"], 0)
+
+    def test_non_manifold_and_loose_edges(self):
+        self.make("Bad", [(0,0,0), (1,0,0), (0,1,0), (0,-1,0), (0,0,1)],
+                  [(0,1,2), (1,0,3), (0,1,4)])
+        result = query("Bad", "mesh_quality")
+        self.assertEqual(result["non_manifold_edges"]["count"], 1)
+        self.make("Loose", [(0,0,0), (1,0,0), (3,3,3)], edges=[(0,1)])
+        result = query("Loose", "mesh_quality")
+        self.assertEqual(result["loose_edges"]["count"], 1)
+        self.assertEqual(result["isolated_vertices"]["count"], 1)
+
+    def test_zero_area_face_and_isolated_vertex(self):
+        self.make("Degenerate", [(0,0,0), (1,0,0), (2,0,0), (4,4,4)], [(0,1,2)])
+        result = query("Degenerate", "mesh_quality")
+        self.assertEqual(result["zero_area_faces"]["count"], 1)
+        self.assertEqual(result["zero_area_faces"]["samples"], [0])
+        self.assertEqual(result["isolated_vertices"]["count"], 1)
+        self.assertEqual(result["isolated_vertices"]["samples"], [3])
+
+    def test_quality_query_validates_options(self):
+        self.cube()
+        for props in ({"source": "MODIFIER"}, {"area_epsilon": -1},
+                      {"sample_limit": 101}, {"sample_limit": True}):
+            with self.subTest(props=props), self.assertRaises(CommandError):
+                query("Cube", "mesh_quality", props)
+
+    def test_quality_verify_checks_declared_limits(self):
+        self.make("Open", CUBE_VERTS, CUBE_FACES[:-1])
+        result = commands.cmd_verify({"checks": [
+            {"kind": "mesh_quality", "target": "Open"},
+            {"kind": "mesh_quality", "target": "Open", "max_boundary_edges": 4},
+        ]})
+        self.assertFalse(result["passed"])
+        self.assertEqual([entry["status"] for entry in result["results"]], ["fail", "pass"])
+        self.assertEqual(result["results"][0]["failures"], {"boundary_edges": 4})
+
+
+class VertexQueryTest(MeshEditingCase):
+    def setUp(self):
+        super().setUp()
+        self.make("Panel", [(0,0,0), (1,0,0), (1,1,0), (0,1,0),
+                            (2,0,0), (2,1,0)], [(0,1,2,3), (1,4,5,2)])
+
+    def test_axis_filter_paging_is_complete(self):
+        pages = []
+        for offset in (0, 2, 4):
+            result = query("Panel", "vertices", {"axis": "X", "min": 0, "max": 1},
+                           limit=2, offset=offset)
+            self.assertEqual(result["total"], 4)
+            pages.extend(item["index"] for item in result["items"])
+        self.assertEqual(pages, [0, 1, 2, 3])
+
+    def test_world_coordinates_and_source_are_explicit(self):
+        obj = bpy.data.objects.get("Panel")
+        obj.location = (10, 0, 0)
+        result = query("Panel", "vertices", {"axis": "X", "min": 10, "max": 11,
+                                               "space": "WORLD"})
+        self.assertEqual(result["source"], "ORIGINAL")
+        self.assertEqual(result["index_source"], "ORIGINAL")
+        self.assertTrue(result["editable"])
+        self.assertEqual(result["space"], "WORLD")
+        self.assertEqual([item["index"] for item in result["items"]], [0, 1, 2, 3])
+        self.assertEqual(result["items"][0]["co"], [10, 0, 0])
+
+    def test_evaluated_indices_are_not_marked_editable(self):
+        obj = bpy.data.objects.get("Panel")
+        evaluated = self.make("Evaluated", [(0,0,0), (3,0,0)], [])
+        with patch.object(obj, "evaluated_get", return_value=evaluated, create=True):
+            result = query("Panel", "vertices", {"source": "EVALUATED"})
+        self.assertEqual(result["index_source"], "EVALUATED")
+        self.assertFalse(result["editable"])
+        self.assertEqual(result["total"], 2)
+
+    def test_vertex_query_rejects_invalid_filter(self):
+        for props in ({"axis": "Q"}, {"min": 0}, {"axis": "X", "min": 2, "max": 1},
+                      {"axis": "X", "max": float("inf")}, {"source": "BAD"}):
+            with self.subTest(props=props), self.assertRaises(CommandError):
+                query("Panel", "vertices", props)
 
 
 # ---------------------------------------------------------------------- merge

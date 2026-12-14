@@ -288,6 +288,7 @@ def _transform_bake(obj: Any, props: dict) -> dict:
 SNAP_MODES = ("GRID", "CURSOR", "VERTEX", "SURFACE")
 SNAP_AXES = ("ALL", "X", "Y", "Z")
 SNAP_SPACES = ("LOCAL", "WORLD")
+ALIGN_AXES = ("X", "Y", "Z", "-X", "-Y", "-Z")
 
 
 def _snap_evaluated(obj: Any) -> Any:
@@ -411,7 +412,7 @@ def _nearest_on_surface(vertices: list, faces: list, point: Any) -> list[float] 
     return _nearest_on_faces(vertices, faces, point)
 
 
-def _snap_surface_point(reference: Any, origin_world: Vector) -> Vector:
+def _snap_surface_point(reference: Any, origin_world: Vector, *, with_normal=False):
     """Nearest surface point in world space, on the evaluated mesh.
 
     closest_point_on_mesh answers in the object's local space, so a
@@ -428,12 +429,49 @@ def _snap_surface_point(reference: Any, origin_world: Vector) -> Vector:
             f"snap mode SURFACE needs a mesh; {reference.name!r} has no surface")
     matrix = source.matrix_world
     world_vertices = [matrix @ Vector(vertex.co) for vertex in vertices]
+    if with_normal:
+        from mathutils.bvhtree import BVHTree
+        triangles = [tuple(tri.vertices) for tri in mesh.loop_triangles]
+        tree = BVHTree.FromPolygons(world_vertices, triangles, all_triangles=True)
+        point, normal, _, _ = tree.find_nearest(origin_world)
+        if point is None or normal is None or normal.length < 1e-8:
+            raise CommandError("E_BAD_ARGS", "no usable surface normal")
+        # Reverse reflected winding to preserve the source normal orientation.
+        return point, -normal if matrix.to_3x3().determinant() < 0 else normal
     faces = [tuple(int(index) for index in polygon.vertices) for polygon in polygons]
     found = _nearest_on_surface(world_vertices, faces, origin_world)
     if found is None:
         raise CommandError("E_BAD_ARGS",
                            f"snap mode SURFACE found no surface on {reference.name!r}")
     return Vector(found)
+
+
+def _aligned_rotation(obj, axis, normal):
+    """Rotate in parent space, keeping scale, rotation mode and roll."""
+    if obj.constraints or (obj.parent and obj.parent_type != "OBJECT"):
+        raise CommandError("E_CONFLICT", "alignment needs an unconstrained object with ordinary parenting")
+    if (obj.delta_location.length or any(obj.delta_rotation_euler)
+            or tuple(obj.delta_rotation_quaternion) != (1, 0, 0, 0)):
+        raise CommandError("E_CONFLICT", "alignment requires zero delta translation and rotation")
+    index = "XYZ".index(axis[-1])
+    local = Vector((0, 0, 0))
+    local[index] = (-1 if axis.startswith("-") else 1) * obj.scale[index] * obj.delta_scale[index]
+    if not local.length:
+        raise CommandError("E_BAD_ARGS", "cannot align a zero scale axis")
+    if obj.parent:
+        try:
+            parent = obj.parent.matrix_world @ obj.matrix_parent_inverse
+            normal = parent.to_3x3().inverted() @ normal
+        except ValueError as exc:
+            raise CommandError("E_BAD_ARGS", "parent matrix is singular") from exc
+    if obj.rotation_mode == "QUATERNION":
+        current = obj.rotation_quaternion.normalized()
+    elif obj.rotation_mode == "AXIS_ANGLE":
+        angle, *vector = obj.rotation_axis_angle
+        current = Quaternion(vector, angle)
+    else:
+        current = obj.rotation_euler.to_quaternion()
+    return (current @ local).rotation_difference(normal) @ current
 
 
 def _transform_snap(obj: Any, props: dict) -> dict:
@@ -447,6 +485,9 @@ def _transform_snap(obj: Any, props: dict) -> dict:
     mode = str(props.get("mode", "GRID")).upper()
     axis = str(props.get("axis", "ALL")).upper()
     space = str(props.get("space", "LOCAL")).upper()
+    align = props.get("align_axis", "").upper()
+    if "align_axis" in props and (mode != "SURFACE" or axis != "ALL" or align not in ALIGN_AXES):
+        raise CommandError("E_BAD_ARGS", "align_axis requires SURFACE, axis ALL and a signed X/Y/Z axis")
     if mode not in SNAP_MODES:
         raise CommandError("E_BAD_ARGS",
                            f"unknown snap mode {mode!r}; expected one of {list(SNAP_MODES)}")
@@ -491,6 +532,12 @@ def _transform_snap(obj: Any, props: dict) -> dict:
         if mode == "VERTEX":
             target_world = [float(value)
                             for value in _snap_nearest_vertex(target, origin_world)]
+        elif align:
+            if obj == target:
+                raise CommandError("E_BAD_ARGS", "cannot align an object to itself")
+            point, normal = _snap_surface_point(target, origin_world, with_normal=True)
+            target_world = list(point)
+            rotation = _aligned_rotation(obj, align, normal)
         else:
             target_world = [float(value)
                             for value in _snap_surface_point(target, origin_world)]
@@ -512,11 +559,20 @@ def _transform_snap(obj: Any, props: dict) -> dict:
             after = list(target_local)
         else:
             after[index] = target_local[index]
+    if align:
+        if obj.rotation_mode == "QUATERNION":
+            obj.rotation_quaternion = rotation
+        elif obj.rotation_mode == "AXIS_ANGLE":
+            vector, angle = rotation.to_axis_angle()
+            obj.rotation_axis_angle = (angle, *vector)
+        else:
+            obj.rotation_euler = rotation.to_euler(obj.rotation_mode, obj.rotation_euler)
     obj.location = after
     bpy.context.view_layer.update()
     after = [float(value) for value in obj.location]
     delta = [after[index] - before[index] for index in range(3)]
     return {"snapped": [obj.name, reference], "mode": mode, "axis": axis,
+            **({"align_axis": align, "normal_world": list(normal)} if align else {}),
             "space": space, "before": {"location": before},
             "after": {"location": after}, "delta": delta}
 
@@ -1036,7 +1092,7 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 # every face along its own Newell normal, INDIVIDUAL gives each face a private
 # cap moved by the same offset. Normals are derived from vertex coordinates
 # because the fake bmesh layer has no face.normal.
-EXTRUDE_MODES = ("REGION", "ALONG_NORMAL", "INDIVIDUAL")
+EXTRUDE_MODES = ("REGION", "ALONG_NORMAL", "INDIVIDUAL", "MANIFOLD")
 DEFAULT_NORMAL_EXTRUDE = 0.1
 
 
@@ -1100,7 +1156,41 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                     f"extrude mode must be one of {list(EXTRUDE_MODES)}, not {mode!r}")
             raw_offset = props.get("offset")
             offset = Vector(raw_offset if raw_offset is not None else (0.0, 0.0, 0.0))
-            if mode == "ALONG_NORMAL":
+            if not all(math.isfinite(value) for value in offset):
+                raise CommandError("E_BAD_ARGS", "offset must contain only finite numbers")
+            if mode == "MANIFOLD":
+                if not faces or len(faces) == len(mesh.faces):
+                    raise CommandError("E_BAD_ARGS", "MANIFOLD requires an explicit partial face selection")
+                if any(not edge.is_manifold for edge in mesh.edges):
+                    raise CommandError("E_BAD_ARGS", "MANIFOLD requires a closed mesh")
+                if offset.length <= 1e-12:
+                    raise CommandError("E_BAD_ARGS", "extrude MANIFOLD needs a nonzero offset")
+                selected = set(faces)
+                if not any(neighbor not in selected for face in faces for edge in face.edges
+                           for neighbor in edge.link_faces):
+                    raise CommandError("E_BAD_ARGS", "MANIFOLD selection needs a boundary")
+                reached = {faces[0]}
+                pending = [faces[0]]
+                while pending:
+                    current = pending.pop()
+                    for edge in current.edges:
+                        for neighbor in edge.link_faces:
+                            if neighbor in selected and neighbor not in reached:
+                                reached.add(neighbor)
+                                pending.append(neighbor)
+                if reached != selected:
+                    raise CommandError(
+                        "E_BAD_ARGS", "extrude MANIFOLD requires one connected face region")
+                grown = bmesh.ops.extrude_face_region(mesh, geom=faces)
+                moved = [item for item in grown["geom"]
+                         if isinstance(item, bmesh.types.BMVert)]
+                if offset.length > 0:
+                    bmesh.ops.translate(mesh, verts=moved, vec=offset)
+                bmesh.ops.delete(mesh, geom=faces, context="FACES")
+                if (any(not edge.is_manifold for edge in mesh.edges)
+                        or any(not face.calc_area() for face in mesh.faces)):
+                    raise CommandError("E_BAD_ARGS", "offset creates an open or degenerate extrusion")
+            elif mode == "ALONG_NORMAL":
                 if not faces:
                     raise CommandError(
                         "E_BAD_ARGS", "extrude ALONG_NORMAL needs at least one face")
@@ -3091,7 +3181,8 @@ DOMAINS: dict[str, dict] = {
         "verbs": {
             "set": {"location": Vec3, "rotation_euler": Vec3, "scale": Vec3},
             "apply": {"scale": Bool, "rotation": Bool, "location": Bool},
-            "snap": {"mode": Str, "to": Str, "axis": Str, "grid_size": Float, "space": Str},
+            "snap": {"mode": Str, "to": Str, "axis": Str, "grid_size": Float, "space": Str,
+                     "align_axis": Str},
         },
         "apply": _transform_apply,
     },

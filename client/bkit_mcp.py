@@ -10,10 +10,17 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections import OrderedDict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bkit_client import Client, ProtocolError, list_instances, ping_result, select_instance  # noqa: E402
+from bkit_client import (
+    Client,
+    ProtocolError,
+    list_instances,
+    ping_result,
+    select_instance,
+)
 
 PORT = int(os.environ.get("BKIT_PORT", "9878"))
 # Which Blender window to drive when several are open: a pid, a substring of
@@ -21,6 +28,8 @@ PORT = int(os.environ.get("BKIT_PORT", "9878"))
 TARGET = os.environ.get("BKIT_TARGET", "").strip()
 # A failed explicit choice stays failed until the next bkit_use.
 _selection: tuple[str, dict | None] | None = None
+_RESULT_TARGETS: OrderedDict[str, dict] = OrderedDict()
+_RESULT_TARGET_CAPACITY = 256
 
 
 def _current_instance() -> dict | None:
@@ -67,8 +76,9 @@ CONTENT_DIRS = {
 _QUERY_FIELDS = {
     "target": {"type": "string", "enum": ["scene", "object"]},
     "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
-                                        "geometry", "neighbors", "loops", "connected", "path"]},
-    "props": {"type": "object", "description": "neighbors uses element + index, loops uses edge, path uses from + to vertex indices."},
+                                        "vertices", "geometry", "mesh_quality", "surface_relation",
+                                        "neighbors", "loops", "connected", "path"]},
+    "props": {"type": "object", "description": "Topology options go here. vertices supports source ORIGINAL/EVALUATED, space LOCAL/WORLD, and axis + min/max filtering. surface_relation requires other and accepts direction/support_tolerance/support_fraction/support_normal_dot."},
     "name": {"type": "string", "description": "Required for object queries."},
     "limit": {"type": "integer", "minimum": 1},
     "offset": {"type": "integer", "minimum": 0},
@@ -88,7 +98,7 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene.list or object details, geometry and topology. Bounds uses evaluated world coordinates. faces, edges and geometry page with limit and offset. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
+        "description": "Read scene, object, vertex coordinates, mesh quality, geometry and topology. Bounds uses evaluated world coordinates. faces, edges, vertices and geometry page with limit and offset. Vertex source and index space are explicit. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -141,13 +151,22 @@ TOOLS = [
                     "required": ["kind"],
                     "properties": {
                         "kind": {"type": "string", "enum": ["exists", "modifier", "dimension", "location",
-                                                           "count", "material", "ground_gap", "surface_overlap"]},
+                                                           "count", "material", "ground_gap", "surface_overlap",
+                                                           "mesh_quality", "surface_relation"]},
                         "target": {"type": "string", "description": "Object name, except for count."},
                         "name": {"type": "string", "description": "Modifier name."},
                         "other": {"type": "string", "description": "Second mesh for surface_overlap."},
                         "expected": {"description": "Count, XYZ vector, signed ground gap (default 0), or surface overlap boolean (default false)."},
                         "plane_z": {"type": "number", "default": 0},
                         "tolerance": {"type": "number", "minimum": 0, "description": "Override for ground_gap."},
+                        "source": {"type": "string", "enum": ["ORIGINAL", "EVALUATED"]},
+                        "area_epsilon": {"type": "number", "minimum": 0},
+                        "sample_limit": {"type": "integer", "minimum": 0, "maximum": 100},
+                        "max_boundary_edges": {"type": "integer", "minimum": 0},
+                        "max_non_manifold_edges": {"type": "integer", "minimum": 0},
+                        "max_loose_edges": {"type": "integer", "minimum": 0},
+                        "max_isolated_vertices": {"type": "integer", "minimum": 0},
+                        "max_zero_area_faces": {"type": "integer", "minimum": 0},
                     },
                 }},
                 "tolerance": {"type": "number", "minimum": 0, "default": 0.001},
@@ -204,6 +223,16 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
+        "name": "bkit_result",
+        "description": "Retrieve the final response for a bkit request id after it timed out while running. Safe to call repeatedly; it never re-executes the operation. Results are retained for a limited time.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"request_id": {"type": "string", "description": "The id field in the timed-out bkit response."}},
+            "required": ["request_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "bkit_use",
         "description": "Pin a window by PID, unique .blend path fragment or 'latest'. Reselect after changing files. Empty target restores automatic routing.",
         "inputSchema": {
@@ -233,7 +262,7 @@ def handle(request: dict) -> None:
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "bkit", "version": "0.1.0"},
+                "serverInfo": {"name": "bkit", "version": "0.2.0"},
             },
         })
         return
@@ -314,15 +343,33 @@ def handle(request: dict) -> None:
         if name not in {tool["name"] for tool in TOOLS}:
             _error(request_id, -32602, f"unknown tool {name!r}")
             return
+        lookup = name == "bkit_result"
+        original_id = arguments.get("request_id") if lookup else None
+        if lookup and (not isinstance(original_id, str) or not original_id):
+            _error(request_id, -32602, "request_id must be a non-empty string")
+            return
         try:
-            row = _current_instance()
+            pinned = _RESULT_TARGETS.get(original_id)
+            row = pinned or _current_instance()
             port = row["port"] if row else PORT
             with Client(port=port) as client:
-                # The listener can change between discovery and connect.
-                pong = ping_result(client.call("sys.ping"))
-                if not pong or (row and (pong["pid"] != row["pid"] or pong.get("file") != row["file"])):
-                    raise ConnectionError(f"could not confirm window identity on {port}")
-                response = client.call(name, arguments)
+                # Results are read by the socket server while the main thread
+                # is busy. Do not queue a ping behind the operation itself.
+                if pinned:
+                    pid = pinned["pid"]
+                else:
+                    pong = ping_result(client.call("sys.ping"))
+                    if not pong or (row and (pong["pid"] != row["pid"] or pong.get("file") != row["file"])):
+                        raise ConnectionError(f"could not confirm window identity on {port}")
+                    pid = pong["pid"]
+                if lookup:
+                    response = client.call("sys.result", {"request_id": original_id, "pid": pid})
+                else:
+                    response = client.call(name, arguments)
+                    if (response.get("error") or {}).get("code") == "E_TIMEOUT":
+                        _RESULT_TARGETS[response["id"]] = {"port": port, "pid": pid}
+                        while len(_RESULT_TARGETS) > _RESULT_TARGET_CAPACITY:
+                            _RESULT_TARGETS.popitem(last=False)
         except (OSError, ProtocolError) as exc:
             _reply({
                 "jsonrpc": "2.0",
@@ -334,12 +381,15 @@ def handle(request: dict) -> None:
             })
             return
         text = json.dumps(response, ensure_ascii=False)
+        failed = not response.get("ok", False)
+        if lookup and not failed:
+            failed = not response["result"]["response"]["ok"]
         _reply({
             "jsonrpc": "2.0",
             "id": request_id,
             "result": {
                 "content": [{"type": "text", "text": text}],
-                "isError": not response.get("ok", False),
+                "isError": failed,
             },
         })
         return
