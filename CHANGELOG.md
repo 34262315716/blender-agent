@@ -1,5 +1,11 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-14 · bkit_launch 启动工具
+
+- 新增 MCP 工具 `bkit_launch`：自动查找 `blender.exe`（`E:\program\BLENDER\blender.exe` 优先，`BKIT_BLENDER` 或参数可覆盖），启动 Blender 并启用 bkit，等待桥接就绪；已有活桥接直接复用。
+- `factory_startup=true` 传 `--factory-startup`：不加载其他插件与用户偏好（避免旧桥接插件干扰），再启用 bkit；`dry_run` 只打印命令。
+- 单测 727 项通过（新增 3 项），工具总数 12 → 13。
+
 ## 未发布 · 2026-12-14 · UV 检查、LOD 与碰撞代理
 
 - `bkit_query` 新增 `what="uv_quality"`：按 UV 层统计岛数、UV 面积、面级 texel density（min/max/mean）与重叠面对（空间哈希 + 2D 三角形相交判定，共边不算重叠）。`props` 支持 `uv_layer`、`resolution`（默认 1024）、`sample_limit`。

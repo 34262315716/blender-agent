@@ -233,6 +233,22 @@ TOOLS = [
         },
     },
     {
+        "name": "bkit_launch",
+        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Auto-finds blender.exe (BKIT_BLENDER or the blender argument override). A live bridge is reused. factory_startup skips other add-ons and user preferences.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "blender": {"type": "string", "description": "Path to blender.exe; optional."},
+                "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
+                "wait_seconds": {"type": "number", "minimum": 1, "maximum": 300},
+                "args": {"type": "array", "items": {"type": "string"}, "description": "Extra Blender command-line arguments."},
+                "factory_startup": {"type": "boolean", "description": "Pass --factory-startup to skip other add-ons and preferences."},
+                "dry_run": {"type": "boolean", "description": "Print the command without launching."},
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "bkit_use",
         "description": "Pin a window by PID, unique .blend path fragment or 'latest'. Reselect after changing files. Empty target restores automatic routing.",
         "inputSchema": {
@@ -339,6 +355,34 @@ def handle(request: dict) -> None:
             _reply({"jsonrpc": "2.0", "id": request_id,
                     "result": {"content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
                                "isError": selected is None}})
+            return
+        if name == "bkit_launch":
+            from bkit_launch import find_blender, launch
+            try:
+                blender = find_blender(str(arguments.get("blender", "")).strip())
+                port = int(arguments.get("port", PORT))
+                wait = float(arguments.get("wait_seconds", 60))
+                if not 1024 <= port <= 65535 or not 1 <= wait <= 300:
+                    raise ValueError("port must be 1024..65535 and wait_seconds 1..300")
+                raw_args = arguments.get("args", [])
+                if not isinstance(raw_args, list):
+                    raise ValueError("args must be a list of strings")
+                extra = [str(item) for item in raw_args]
+                if arguments.get("factory_startup"):
+                    extra.insert(0, "--factory-startup")
+                process, detail = launch(blender, port=port, wait=wait, extra=extra,
+                                         dry_run=bool(arguments.get("dry_run", False)))
+                ok = (detail.startswith("listen on ") or detail.startswith("already running")
+                      or detail.startswith("would run:"))
+                payload = {"blender": blender, "detail": detail,
+                           "pid": getattr(process, "pid", None)}
+            except (OSError, ValueError, TypeError) as exc:
+                ok = False
+                payload = {"error": str(exc)}
+            _reply({"jsonrpc": "2.0", "id": request_id,
+                    "result": {"content": [{"type": "text",
+                                            "text": json.dumps(payload, ensure_ascii=False)}],
+                               "isError": not ok}})
             return
         if name not in {tool["name"] for tool in TOOLS}:
             _error(request_id, -32602, f"unknown tool {name!r}")

@@ -60,7 +60,9 @@ def launch(
     """Start Blender and wait for the bridge; returns (process, detail)."""
     if not 1024 <= port <= 65535:
         raise ValueError("port must be between 1024 and 65535")
-    command = [blender, "--python-expr", ENABLE_SNIPPET] + (extra or [])
+    # Options such as --factory-startup must precede --python-expr so the
+    # snippet runs after startup settings are applied.
+    command = [blender] + (extra or []) + ["--python-expr", ENABLE_SNIPPET]
     if dry_run:
         return None, f"would run: BKIT_LAUNCH_PORT={port} " + " ".join(command)
     if port_open(port=port):

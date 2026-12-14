@@ -132,3 +132,30 @@ class RoutingTest(unittest.TestCase):
         with patch.object(launcher.subprocess, "Popen") as spawn:
             self.assertIsNone(launcher.launch("fake", self.other.port)[0])
             spawn.assert_not_called()
+
+    def test_launch_tool_starts_blender_and_reports_pid(self):
+        process = Mock(pid=42)
+        with patch.object(launcher, "find_blender", return_value="C:/blender.exe") as find, \
+             patch.object(launcher, "launch",
+                          return_value=(process, "listen on 9878 after 1.0s")) as launch:
+            result = self.tool("bkit_launch", factory_startup=True, wait_seconds=30)
+        self.assertFalse(result["isError"])
+        payload = json.loads(result["content"][0]["text"])
+        self.assertEqual(payload["pid"], 42)
+        find.assert_called_once_with("")
+        launch.assert_called_once_with("C:/blender.exe", port=self.other.port, wait=30.0,
+                                       extra=["--factory-startup"], dry_run=False)
+
+    def test_launch_tool_reports_missing_executable(self):
+        with patch.object(launcher, "find_blender", side_effect=FileNotFoundError("no blender")):
+            result = self.tool("bkit_launch")
+        self.assertTrue(result["isError"])
+        self.assertIn("no blender", result["content"][0]["text"])
+
+    def test_factory_startup_precedes_python_expr(self):
+        with patch.object(launcher.subprocess, "Popen") as spawn:
+            _process, detail = launcher.launch("fake", self.other.port, wait=0.2,
+                                               extra=["--factory-startup"], dry_run=True)
+        spawn.assert_not_called()
+        self.assertIn("--factory-startup", detail)
+        self.assertLess(detail.index("--factory-startup"), detail.index("--python-expr"))

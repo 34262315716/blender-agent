@@ -1,6 +1,6 @@
 # 07 · 工具面
 
-> 2026-12-14 更新。bkit 0.2.0 提供 12 个 MCP 工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
+> 2026-12-14 更新。bkit 0.2.0 提供 13 个 MCP 工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
 
 ## 工具清单
 
@@ -14,12 +14,15 @@
 | `bkit_see` | 相机渲染回传 PNG | ✅ P0 |
 | `bkit_instances` | 列出在线实例、进程 ID、端口和文件路径 | 客户端 |
 | `bkit_use` | 为后续 MCP 调用选择 Blender 实例 | 客户端 |
+| `bkit_launch` | 查找 blender.exe 并启动 Blender（自动启用 bkit），等待桥接就绪 | 客户端 |
 | `bkit_skill` | 列出或读取建模技能卡 | 客户端 |
 | `bkit_content` | 列出或读取命令集、角色、工作流 | 客户端 |
 | `bkit_exec` | 在 Blender 内运行 Python | 默认关闭，受 `allow_exec` 控制 |
 | `bkit_result` | 按 request ID 读取超时任务的最终结果 | 客户端 |
 
 `bkit_instances` 列出窗口。`bkit_use` 可用 PID、唯一文件路径片段或 `latest` 锁定当前实例。选取失败、窗口关闭、切换文件后需重新选择。空目标恢复自动选择最新在线实例。
+
+`bkit_launch` 自动查找 `blender.exe`（`BKIT_BLENDER` 或 `blender` 参数可覆盖），启动 Blender 并启用 bkit，等待桥接就绪；已有活着的桥接会直接复用。`factory_startup` 传 `--factory-startup`，跳过其他插件与用户偏好。
 
 ### Blender 内连接状态
 
