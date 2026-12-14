@@ -1,6 +1,6 @@
 ---
 name: bkit-kit
-description: bkit 插件（Blender 与 AI 的命令桥）的建模技能包，13 张分卡覆盖网格拓扑/修改器/曲线/角色/白模/精度/材质/装配/综合练习/流程验收/硬表面/场景物件/贴图输出。当用 bkit_* 工具在 Blender 里建模、按参考图还原、改网格、加修改器、做曲线、角色、硬表面、道具环境、UV 灯光渲染导出、检查穿模浮空、验收时使用；本包给的动词可直接执行，不是通用 Blender 知识（通用知识见 blender-kit）。
+description: bkit 插件（Blender 与 AI 的命令桥）的建模技能包，13 张流程分卡覆盖网格拓扑/修改器/曲线/角色/白模/精度/材质/装配/综合练习/流程验收/硬表面/场景物件/贴图输出，另有 53 张美术风格参考卡（配色/形状语言/材质关键词）。当用 bkit_* 工具在 Blender 里建模、按参考图还原、改网格、加修改器、做曲线、角色、硬表面、道具环境、UV 灯光渲染导出、检查穿模浮空、验收、或要选美术风格时使用；流程卡给的动词可直接执行，风格卡是美术方向参考。
 ---
 
 # bkit 技能包
@@ -50,6 +50,23 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 | `surface-output` | UV 展开、灯光、渲染、导出：接缝/打包、三点布光、引擎采样、格式与导出检查 |
 
 具体读法：入口同级 `members/<卡名>/SKILL.md`。
+
+## 风格参考卡（53 张，美术方向）
+
+来自外部包 arjun988/blender-skills（MIT），英文原文，已去掉 MCP 段落。**只作美术方向参考**（配色、形状语言、材质关键词、构图与禁忌），具体操作仍用 bkit 动词。按需读，不要全读：
+
+- 核心风格：`realistic-style` `stylized-style` `lowpoly-style` `anime-style` `voxel-style` `isometric-style` `horror-style` `psx-horror-style`
+- 扩展风格：`cartoon-style` `comic-book-style` `manga-style` `pixel-art-style` `hand-painted-style` `painterly-style` `stop-motion-craft-style` `chibi-style` `noir-style` `minimalist-style` `vector-style` `retro-8bit-style` `retro-16bit-style` `hd-2d-style` `frutiger-aero-style`
+- 恐怖：`cosmic-eldritch-horror` `body-horror-style` `analog-found-footage-horror` `liminal-space-style` `folk-horror-style` `mascot-puppet-horror` `dream-weirdcore-style` `indie-horror-aesthetics`
+- 世界题材：`fantasy-worlds` `sci-fi-punk-worlds` `historical-worlds` `apocalypse-worlds` `biome-worlds`
+- 氛围：`cozy-wholesome-mood` `dark-gritty-mood` `dream-surreal-mood` `neon-retrofuturism` `brutalist-mood`
+- 玩法类型：`genre-action-combat` `genre-shooter` `genre-rpg` `genre-survival` `genre-stealth` `genre-puzzle-platformer` `genre-metroidvania-roguelike` `genre-soulslike` `genre-strategy-sim` `genre-racing-sports` `genre-narrative-vn` `genre-card-party-idle` `genre-open-world-sandbox`
+
+## 来源与更新
+
+- 流程/技术卡（13 张）：本仓库 `skills/` 原创，改卡流程见下。
+- 风格参考卡（53 张）改写自 **arjun988/blender-skills**（MIT）：https://github.com/arjun988/blender-skills
+- 上游更新时对照原仓库同步：`https://github.com/arjun988/blender-skills/tree/main/.claude/skills`
 
 ## 五条纪律
 
