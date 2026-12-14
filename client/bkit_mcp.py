@@ -366,14 +366,13 @@ def handle(request: dict) -> None:
                     raise ValueError("port must be 1024..65535 and wait_seconds 1..300")
                 raw_args = arguments.get("args", [])
                 if not isinstance(raw_args, list):
-                    raise ValueError("args must be a list of strings")
+                    raise TypeError("args must be a list of strings")
                 extra = [str(item) for item in raw_args]
                 if arguments.get("factory_startup"):
                     extra.insert(0, "--factory-startup")
                 process, detail = launch(blender, port=port, wait=wait, extra=extra,
                                          dry_run=bool(arguments.get("dry_run", False)))
-                ok = (detail.startswith("listen on ") or detail.startswith("already running")
-                      or detail.startswith("would run:"))
+                ok = detail.startswith(("listen on ", "already running", "would run:"))
                 payload = {"blender": blender, "detail": detail,
                            "pid": getattr(process, "pid", None)}
             except (OSError, ValueError, TypeError) as exc:
