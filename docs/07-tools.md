@@ -169,7 +169,7 @@
 | `io` | `export` / `import` | `format`(obj/fbx/gltf/stl) / `path` / `axis_forward` / `axis_up` / `apply_rotation` |
 | `text` | `create` / `write` / `run` / `list` / `remove` | `code`（`run` 受 allow_exec 控制） |
 | `collection` | `create` / `assign` / `unlink` / `move` / `set_visible` / `list` / `delete` | `parent` / `object` / `objects`(名字数组) / `viewport` / `render` / `children` / `force` |
-| `file` | `save` / `save_as` / `new` | `path`(绝对路径) / `copy` / `relative` / `overwrite` / `empty` / `discard_unsaved` |
+| `file` | `save` / `save_as` / `new` / `quit` | `path`(绝对路径) / `copy` / `relative` / `overwrite` / `empty` / `discard_unsaved` |
 | `vse` | `create_editor` / `add_movie` / `add_image` / `add_sound` / `add_effect` / `set` / `trim` / `split` / `remove` / `list` / `set_render` | `path` / `channel` / `frame_start` / `frame_end` / `length` / `name` / `type`(effect) / `*`(strip 属性) |
 | `grease_pencil` | `create` / `add_layer` / `add_frame` / `set_stroke` / `list` / `to_mesh` | `object` / `layer` / `frame` / `points` / `radius` / `color`(vec4) / `cyclic` / `location` |
 | `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` |
@@ -220,6 +220,7 @@
 - `file.save`：有 `path` 就存到那，没有就存回当前 `bpy.data.filepath`（无路径时 `E_BAD_ARGS`，提示用 `save_as`）。
 - `file.save_as` 使用绝对路径。目标已存在时必须指定 `overwrite=true`。`copy=true` 保持当前文件路径，另存副本同样需要明确允许覆盖。
 - `file.new` 会检查 Blender 和插件记录的未保存状态。有未保存工作时，只有明确传入 `discard_unsaved=true` 才允许排队。`reload_scheduled=true` 仅表示已排队，等待期间拒绝新写入。执行前会复核文件路径、场景和未保存标记。重载后重新查询实例和场景，再继续编辑。
+- `file.quit` 在回执发出后关闭 Blender（`quit_scheduled=true`）。有未保存工作时同样要求显式 `discard_unsaved=true`；想保留改动先调 `file.save` / `file.save_as` 再关闭。
 - `scene.create` / `list` / `delete`：新建空场景、列场景（对象数/引擎/相机/是否激活）、删场景（最后一个不让删，删激活场景要 `force`）。
 
 ### io.import 的轴与旋转

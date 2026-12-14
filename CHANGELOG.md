@@ -1,5 +1,10 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-14 · file.quit 关闭指令
+
+- `file` 域新增 `quit {discard_unsaved}`：回执发出后关闭 Blender；有未保存工作时必须显式 `discard_unsaved=true`，想保留先 `file.save` / `file.save_as`。`operator.call wm.quit_blender` 仍保持禁止。
+- 单测 729 项通过（新增 2 项）。
+
 ## 未发布 · 2026-12-14 · bkit_launch 启动工具
 
 - 新增 MCP 工具 `bkit_launch`：自动查找 `blender.exe`（`E:\program\BLENDER\blender.exe` 优先，`BKIT_BLENDER` 或参数可覆盖），启动 Blender 并启用 bkit，等待桥接就绪；已有活桥接直接复用。

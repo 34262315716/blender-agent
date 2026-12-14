@@ -1679,7 +1679,28 @@ def _schedule_new_file(empty: bool, discard_unsaved: bool) -> bool:
     return session.begin_reload(reload_if_unchanged)
 
 
+def _schedule_quit() -> bool:
+    """Quit *after* the response leaves the socket."""
+    def quit_after_reply():
+        bpy.ops.wm.quit_blender()
+        return None
+
+    timers = bpy.app.timers
+    timers.register(quit_after_reply, first_interval=0.15)
+    return timers.is_registered(quit_after_reply)
+
+
 def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
+    if verb == "quit":
+        from bkit import session
+
+        dirty = session.is_dirty()
+        plan.require_discard_unsaved(dirty, bool(props.get("discard_unsaved", False)))
+        scheduled = _schedule_quit()
+        if not scheduled:
+            raise CommandError("E_CONFLICT", "could not schedule quit")
+        return {"quit_scheduled": scheduled, "dirty": dirty,
+                "note": "Blender quits right after this response"}
     if verb == "save":
         path = str(props.get("path") or bpy.data.filepath or "")
         if not path:
@@ -3352,14 +3373,15 @@ DOMAINS: dict[str, dict] = {
         "apply": _collection_apply,
     },
     "file": {
-        "label": "The .blend on disk (save, save_as, new)",
+        "label": "The .blend on disk (save, save_as, new, quit)",
         "verbs": {
             "save": {"path": Str},
             "save_as": {"path": Str, "copy": Bool, "relative": Bool, "overwrite": Bool},
             "new": {"empty": Bool, "discard_unsaved": Bool},
+            "quit": {"discard_unsaved": Bool},
         },
         "target_kind": "file",
-        "no_target_verbs": ("save", "save_as", "new"),
+        "no_target_verbs": ("save", "save_as", "new", "quit"),
         "precheck": _file_precheck,
         "apply": _file_apply,
     },

@@ -80,6 +80,7 @@ _DEFAULTS = {
     "light.create": dict(type="POINT"),
     "file.save_as": dict(copy=False, relative=True, overwrite=False),
     "file.new": dict(empty=True, discard_unsaved=False),
+    "file.quit": dict(discard_unsaved=False),
     "scene.create": dict(activate=True),
     "uv.unwrap": dict(method="smart_project", margin=0.001),
     "uv.pack": dict(margin=0.001),
@@ -230,6 +231,7 @@ _HELP = {
     "file.save_as.overwrite": "Permit replacing an existing file.",
     "file.save_as.relative": "Remap relative paths for the new file location.",
     "file.new.discard_unsaved": "Allow unsaved changes to be discarded when reloading.",
+    "file.quit.discard_unsaved": "Allow quitting the Blender session when there are unsaved changes.",
     "preferences.get.path": "Dotted preference path, e.g. edit.use_global_undo.",
     "preferences.set.path": "Dotted preference path, e.g. edit.use_global_undo.",
 }

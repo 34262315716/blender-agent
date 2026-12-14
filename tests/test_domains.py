@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "addon"))
@@ -76,7 +77,7 @@ class CatalogTest(DomainTestCase):
                          ["assign", "create", "delete", "list", "move",
                           "set_visible", "unlink"])
         self.assertEqual(sorted(domains.catalog("file")["verbs"]),
-                         ["new", "save", "save_as"])
+                         ["new", "quit", "save", "save_as"])
 
     def test_old_schema_is_unchanged(self):
         self.assertEqual(domains.catalog("transform", "set")["props"],
@@ -371,6 +372,20 @@ class FileTest(DomainTestCase):
         result = call("", "file", "new", {"discard_unsaved": True})
         self.assertTrue(result["reload_scheduled"])
         self.assertEqual(len(bpy.app.timers.registered), before + 1)
+
+    def test_quit_refuses_to_discard_unsaved_work(self):
+        with patch("bkit.session.is_dirty", return_value=True):
+            with self.assertRaises(CommandError) as caught:
+                call("", "file", "quit", {})
+        self.assertEqual(code(caught.exception), "E_CONFLICT")
+
+    def test_quit_defers_the_shutdown(self):
+        before = len(bpy.app.timers.registered)
+        with patch("bkit.session.is_dirty", return_value=False):
+            result = call("", "file", "quit", {})
+        self.assertTrue(result["quit_scheduled"])
+        self.assertEqual(len(bpy.app.timers.registered), before + 1)
+        self.assertEqual(bpy.app.timers.registered[-1][1], 0.15)
 
 
 class MaterialNodeTest(DomainTestCase):
