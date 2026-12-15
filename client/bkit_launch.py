@@ -19,6 +19,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bkit_client import DEFAULT_PORT, _instances, probe  # noqa: E402
 
+# Prefer the official launcher: it starts the application with the user's
+# preferences (including the UI language) instead of a bare blender.exe.
+LAUNCHER_CANDIDATES = (
+    r"E:\program\BLENDER\blender-launcher.exe",
+    r"C:\Program Files\Blender Foundation\Blender 5.3\blender-launcher.exe",
+    r"C:\Program Files\Blender Foundation\Blender 5.1\blender-launcher.exe",
+    r"C:\Program Files\Blender Foundation\Blender 4.5\blender-launcher.exe",
+)
+
 CANDIDATES = (
     r"E:\program\BLENDER\blender.exe",
     r"C:\Program Files\Blender Foundation\Blender 5.3\blender.exe",
@@ -40,10 +49,11 @@ def find_blender(explicit: str = "") -> str:
     env = os.environ.get("BKIT_BLENDER", "")
     if env and Path(env).is_file():
         return env
-    for candidate in CANDIDATES:
+    for candidate in LAUNCHER_CANDIDATES + CANDIDATES:
         if Path(candidate).is_file():
             return candidate
-    raise FileNotFoundError("no blender.exe found; pass --blender or set BKIT_BLENDER")
+    raise FileNotFoundError("no blender-launcher.exe or blender.exe found; "
+                            "pass --blender or set BKIT_BLENDER")
 
 
 def port_open(host: str = "127.0.0.1", port: int = DEFAULT_PORT, timeout: float = 0.4) -> bool:
@@ -67,16 +77,24 @@ def launch(
         return None, f"would run: BKIT_LAUNCH_PORT={port} " + " ".join(command)
     if port_open(port=port):
         return None, f"already running on {port}"
+    before = {row.get("pid") for row in _instances.load_rows()}
     process = subprocess.Popen(command, env={**os.environ, "BKIT_LAUNCH_PORT": str(port)})
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
+        rows = _instances.load_rows()
+        # With blender-launcher.exe the bridge belongs to the child blender.exe
+        # process, so accept either our own pid or a newly registered instance.
+        candidate = next((row for row in rows
+                          if row.get("pid") == process.pid
+                          or row.get("pid") not in before), None)
+        if candidate is not None:
+            actual = int(candidate["port"])
+            pong = probe(port=actual)
+            if pong and pong.get("pid") == candidate.get("pid"):
+                return process, (f"listen on {actual} after "
+                                 f"{wait - (deadline - time.monotonic()):.1f}s")
         if process.poll() is not None:
             return process, f"Blender exited before answering (code {process.returncode})"
-        # The server can bind an offset port if the requested one is busy.
-        actual = next((r["port"] for r in _instances.load_rows() if r["pid"] == process.pid), port)
-        pong = probe(port=actual)
-        if pong and pong["pid"] == process.pid:
-            return process, f"listen on {actual} after {wait - (deadline - time.monotonic()):.1f}s"
         time.sleep(0.5)
     return process, f"no answer from pid {process.pid} within {wait:.0f}s"
 

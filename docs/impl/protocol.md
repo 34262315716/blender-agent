@@ -32,7 +32,7 @@
 
 - 每个 Blender 进程一个端口，注册表在 `%LOCALAPPDATA%/bkit/instances/<pid>.json`。
 - `bkit_instances` 列出在线实例（pid、port、file、started）；`bkit_use` 用 pid、文件路径片段或 `latest` 选择窗口。
-- `bkit_launch` 自动查找 `blender.exe`（`BKIT_BLENDER` 或参数覆盖），启用 bkit 并等待桥接就绪；`factory_startup` 传 `--factory-startup` 跳过其他插件与用户偏好；已有活桥接直接复用。
+- `bkit_launch` 优先查找 `blender-launcher.exe`（加载用户偏好，界面中文），找不到再退回 `blender.exe`；`BKIT_BLENDER` 或参数可覆盖；启用 bkit 并等待桥接就绪；`factory_startup` 传 `--factory-startup` 跳过其他插件与用户偏好（界面英文）；已有活桥接直接复用。
 - `file.quit` 在回执发出后 0.15 s 关闭 Blender；有未保存内容需 `discard_unsaved=true`。
 
 ## 错误码

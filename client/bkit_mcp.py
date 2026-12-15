@@ -235,11 +235,11 @@ TOOLS = [
     },
     {
         "name": "bkit_launch",
-        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Auto-finds blender.exe (BKIT_BLENDER or the blender argument override). A live bridge is reused. factory_startup skips other add-ons and user preferences.",
+        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Prefers blender-launcher.exe (loads user preferences, e.g. Chinese UI) and falls back to blender.exe; BKIT_BLENDER or the blender argument overrides. A live bridge is reused. factory_startup skips other add-ons and user preferences (English UI).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "blender": {"type": "string", "description": "Path to blender.exe; optional."},
+                "blender": {"type": "string", "description": "Path to blender-launcher.exe or blender.exe; optional."},
                 "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
                 "wait_seconds": {"type": "number", "minimum": 1, "maximum": 300},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "Extra Blender command-line arguments."},
