@@ -104,6 +104,7 @@ def run():
     # object collection instance (requires an EMPTY in Blender 5.3)
     edit("CheckParts", "collection", "create", {})
     edit("CheckInst", "object", "create", {"type": "EMPTY"})
+    commands.cmd_focus({"finish": True})
     inst = bpy.data.objects.get("CheckInst")
     result = edit("CheckInst", "object", "instance", {"collection": "CheckParts"})
     assert inst.instance_type == "COLLECTION", result

@@ -9,6 +9,7 @@
 | `bkit_catalog` | 查目录：域 → 命令 → schema | ✅ P0 |
 | `bkit_query` | 读取场景、对象、修改器、网格几何和拓扑关系 | ✅ P0 |
 | `bkit_edit` | 单对象 × 单动词写 | ✅ P0 |
+| `bkit_focus` | 单物体聚焦锁：create 自动锁定新物体，改别的物体要 finish | ✅ |
 | `bkit_txn` | 批量 ≤32 步，默认预检，成功后可一次撤销 | ✅ P0 |
 | `bkit_verify` | 按判据验收 | ✅ P0 |
 | `bkit_see` | 相机渲染回传 PNG；传 `object` 时自动取景 | ✅ P0 |
@@ -297,6 +298,11 @@
 - **连续切割** `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（或一组直线）切割，起止点可以是面内/边上的任意点，不限于面顶点；每段只切线段真正穿过的共面面片。
 - **编辑模式**：`mesh.*` / `meshx.*` 与 `vertices` / `faces` / `geometry` / `mesh_quality` / 拓扑查询在 OBJECT 和 EDIT 模式下都能用（编辑模式用 `bmesh.from_edit_mesh` / `update_edit_mesh` 和临时快照，不再要求先退出编辑模式）；`bkit_see viewport=true` 直接截当前 3D 视口（GUI Blender，`area` 默认 VIEW_3D）。
 - **笔刷与权重** `sculpt.brush {brush, center, radius, strength, falloff}`、`sculpt.stroke {brush, points, ...}`（命名笔刷）；`data.weight_brush {name, center, radius, weight, strength, falloff}`、`data.weight_smooth`、`data.weight_normalize`、`data.weight_clean`、`data.weight_limit_total`。
+
+## 单物体聚焦锁与多视角预览（2026-12-16）
+
+- **`bkit_focus`**：`{"object": "Chair"}` 锁定当前物体；`{"finish": true}` 释放；不带参数查询。`object.create` 成功后自动锁定新物体；锁定时对其它物体的编辑返回 `E_CONFLICT`（提示先 finish）。`bkit_txn` 一次最多创建一个物体。同一物体可以连续多次编辑/查询（PTC 同一程序里多次工具调用）。
+- **`bkit_see view=angles`**：正交多视角拼图（默认 iso/front/right/top），`object` 必填，`angles` 可选 front/back/left/right/top/bottom/iso/iso_back，`shading` 可选 solid/clay/material/wireframe/rendered；`width`/`height` 是单格大小（64..1024），输出为两列拼图 PNG。借用 rust-blender-mcp 的 look 视角思路。
 
 ## 返回
 

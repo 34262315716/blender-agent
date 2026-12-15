@@ -8,6 +8,25 @@ _edited = False
 _reload = None
 _modifier_rev: dict = {}
 _modifier_seen: dict = {}
+_focus: str | None = None
+
+
+def focus_get():
+    """Name of the object currently in focus, or None (cleared if it vanished)."""
+    global _focus
+    if _focus is not None and bpy.data.objects.get(_focus) is None:
+        _focus = None
+    return _focus
+
+
+def focus_set(name):
+    global _focus
+    _focus = name
+
+
+def focus_clear():
+    global _focus
+    _focus = None
 
 
 def _modifier_key(obj):
@@ -82,9 +101,10 @@ def saved(path):
 
 
 def loaded(_path):
-    global _edited, _reload
+    global _edited, _reload, _focus
     _edited = False
     _reload = None
+    _focus = None
     _modifier_rev.clear()
     _modifier_seen.clear()
 

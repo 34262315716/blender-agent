@@ -186,9 +186,23 @@ TOOLS = [
                 "object": {"type": "string", "description": "Mesh object to auto-frame. Cannot be combined with camera. A successful render marks its modifier stack as viewed."},
                 "viewport": {"type": "boolean", "description": "Capture the current 3D viewport (screenshot_area) instead of rendering a camera."},
                 "area": {"type": "string", "description": "Area type to capture with viewport=true; default VIEW_3D."},
+                "view": {"type": "string", "enum": ["camera", "angles"], "description": "camera (default) renders through a camera; angles renders orthographic views of object on one sheet (iso/front/right/top by default)."},
+                "angles": {"type": "array", "items": {"type": "string", "enum": ["front", "back", "left", "right", "top", "bottom", "iso", "iso_back"]}, "description": "Views for view=angles."},
+                "shading": {"type": "string", "enum": ["solid", "clay", "material", "wireframe", "rendered"], "description": "Shading for view=angles; solid (default), clay, material, wireframe use Workbench, rendered uses the scene engine."},
                 "engine": {"type": "string"},
                 "samples": {"type": "integer"},
                 "path": {"type": "string"},
+            },
+        },
+    },
+    {
+        "name": "bkit_focus",
+        "description": "Single-object focus lock. Call with object to lock onto that object; while locked, edits to any other object are rejected with E_CONFLICT. object.create automatically locks the newly created object, so create one object at a time and call {finish: true} before starting the next. One bkit_txn may create at most one object. Call with no arguments to read the current focus. Multiple read-only and edit calls for the focused object may be issued together in one program (PTC).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "object": {"type": "string", "description": "Object to lock onto. Cannot be combined with finish."},
+                "finish": {"type": "boolean", "description": "Release the current focus lock."},
             },
         },
     },

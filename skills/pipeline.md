@@ -142,3 +142,11 @@ camera.set name=CAM_Hero active=true
 - 不跳过对照迭代就宣布完成
 - 不能查的项目不假装通过——写明「未验证」
 - 禁止先做全场景粗模再回头细化；每个物体要单独做完整再组装
+
+## 单物体聚焦锁（2026-12-16）
+
+- 工具层有单物体聚焦锁：`object.create` 之后自动锁定这个新物体（`bkit_focus` 可查/切换）；锁定时编辑别的物体会返回 `E_CONFLICT`。
+- 所以建场景必须一件一件来：当前物体做完 → `bkit_focus {finish: true}` → 再创建下一件。一次 `bkit_txn` 最多创建一个物体。
+- 同一物体可以连续调用多次编辑/查询工具（PTC 同一程序里顺序执行）。
+- 预览可用 `bkit_see view=angles object=<物体> shading=solid` 一次出四视图对照。
+

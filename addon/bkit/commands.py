@@ -252,11 +252,60 @@ def _query_one(args: dict, cache: dict) -> dict:
     raise CommandError("E_BAD_ARGS", f"unsupported query target/what: {target!r}/{what!r}")
 
 
+FOCUS_DOMAINS = {
+    "object", "mesh", "meshx", "modifier", "material", "transform", "constraint",
+    "data", "sculpt", "uv", "shading", "geometry_nodes", "lattice", "armature",
+    "animation", "texture", "node",
+}
+
+
+def _focus_gate(target: str, domain: str, verb: str) -> None:
+    """While an object is in focus, edits must stay on that object."""
+    focus = session.focus_get()
+    if focus is None or not target or target == focus:
+        return
+    if domain not in FOCUS_DOMAINS or verb in ("list", "get", "status"):
+        return
+    raise CommandError(
+        "E_CONFLICT",
+        f"current focus is {focus!r}; finish it with bkit_focus finish=true "
+        f"before editing {target!r} ({domain}.{verb})")
+
+
+def cmd_focus(args: dict) -> dict:
+    """Single-object lock: set, finish or report the current focus object."""
+    session.require_ready()
+    if args.get("finish"):
+        previous = session.focus_get()
+        session.focus_clear()
+        return {"finished": previous, "focus": None}
+    name = args.get("object")
+    if name is not None:
+        if not isinstance(name, str) or not name.strip():
+            raise CommandError("E_BAD_ARGS", "object must be a non-empty name")
+        name = name.strip()
+        if bpy.data.objects.get(name) is None:
+            raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+        session.focus_set(name)
+        return {"focus": name, "object": name}
+    return {"focus": session.focus_get()}
+
+
 def cmd_edit(args: dict) -> dict:
     """One object, one verb, one step."""
     session.require_ready()
     domain, verb = args.get("domain", ""), args.get("verb", "")
-    result = domains.edit(args.get("target", ""), domain, verb, args.get("props") or {})
+    target = args.get("target", "")
+    _focus_gate(target, domain, verb)
+    result = domains.edit(target, domain, verb, args.get("props") or {})
+    if domain == "object" and verb == "create" and target:
+        session.focus_set(target)
+    elif domain == "object" and verb == "rename":
+        renamed = result.get("renamed") if isinstance(result, dict) else None
+        if isinstance(renamed, list) and len(renamed) == 2 and renamed[0] == session.focus_get():
+            session.focus_set(renamed[1])
+    elif domain == "object" and verb == "delete" and target == session.focus_get():
+        session.focus_clear()
     if domain == "file":
         if verb in ("save", "save_as") and not result.get("copy"):
             session.saved(bpy.data.filepath)
@@ -277,9 +326,22 @@ def cmd_txn(args: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "dry_run must be a boolean")
     session.require_ready()
     creates = txn.preflight(steps)
+    if creates > 1:
+        raise CommandError("E_CONFLICT",
+                           "one transaction may create at most one object; create objects one at a time")
+    for index, step in enumerate(steps):
+        try:
+            _focus_gate(step.get("target", ""), step.get("domain", ""), step.get("verb", ""))
+        except CommandError as exc:
+            raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
     if dry_run:
         return {"dry_run": True, "steps": len(steps), "creates": creates}
     txn.apply(steps)
+    if session.focus_get() is None:
+        created = next((step.get("target") for step in steps
+                        if step.get("domain") == "object" and step.get("verb") == "create"), None)
+        if created:
+            session.focus_set(created)
     session.mark_edited()
     return {"dry_run": False, "applied": len(steps)}
 
@@ -492,6 +554,239 @@ _SEE_LENS = 50.0
 _SEE_SENSOR = 36.0
 
 
+_SEE_ANGLE_DIRS = {
+    "front": (0.0, -1.0, 0.0),
+    "back": (0.0, 1.0, 0.0),
+    "right": (1.0, 0.0, 0.0),
+    "left": (-1.0, 0.0, 0.0),
+    "top": (0.0, 0.0, 1.0),
+    "bottom": (0.0, 0.0, -1.0),
+    "iso": (1.0, -1.0, 0.75),
+    "iso_back": (-1.0, 1.0, 0.75),
+}
+_SEE_SHADINGS = ("solid", "clay", "material", "wireframe", "rendered")
+
+
+def _see_angles(args: dict) -> dict:
+    """Orthographic views of one object on a single sheet (learned from rust look)."""
+    import base64
+    import os
+    import tempfile
+
+    scene = bpy.context.scene
+    width = args.get("width", 512)
+    height = args.get("height", 512)
+    if (isinstance(width, bool) or isinstance(height, bool)
+            or not isinstance(width, int) or not isinstance(height, int)):
+        raise CommandError("E_BAD_ARGS", "width and height must be integers")
+    if not (64 <= width <= 1024 and 64 <= height <= 1024):
+        raise CommandError("E_BAD_ARGS", "width and height must be within 64..1024")
+    focus_name = args.get("object")
+    if not isinstance(focus_name, str) or not focus_name.strip():
+        raise CommandError("E_BAD_ARGS", "view=angles needs object (the mesh to frame)")
+    focus = bpy.data.objects.get(focus_name.strip())
+    if focus is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {focus_name!r}")
+    angles = args.get("angles") or ["iso", "front", "right", "top"]
+    if not isinstance(angles, (list, tuple)) or not angles or len(angles) > 8:
+        raise CommandError("E_BAD_ARGS", "angles must be a non-empty list of up to 8 names")
+    cleaned = []
+    for raw in angles:
+        name = str(raw).strip().lower()
+        if name not in _SEE_ANGLE_DIRS:
+            raise CommandError("E_BAD_ARGS",
+                               f"unknown angle {raw!r}; use {sorted(_SEE_ANGLE_DIRS)}")
+        cleaned.append(name)
+    shading = str(args.get("shading", "solid")).lower()
+    if shading not in _SEE_SHADINGS:
+        raise CommandError("E_BAD_ARGS", f"unknown shading {shading!r}; use {list(_SEE_SHADINGS)}")
+    out_path = args.get("path")
+    if out_path is not None:
+        out_path = plan.absolute_path(out_path, "path")
+        directory = os.path.dirname(out_path)
+        if directory and not os.path.isdir(directory):
+            raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
+
+    from mathutils import Vector
+
+    bounds = Assembly().bounds(focus.name)
+    center = Vector([float(value) for value in bounds["center"]])
+    size = [float(value) for value in bounds["size"]]
+    corners = [center + Vector((sx * size[0] * 0.5, sy * size[1] * 0.5, sz * size[2] * 0.5))
+               for sx in (-1.0, 1.0) for sy in (-1.0, 1.0) for sz in (-1.0, 1.0)]
+    radius = 0.5 * math.sqrt(sum(value * value for value in size)) or 0.5
+
+    cols = 2 if len(cleaned) > 1 else 1
+    rows = int(math.ceil(len(cleaned) / cols))
+    sheet_w, sheet_h = cols * width, rows * height
+
+    eevee = getattr(scene, "eevee", None)
+    cycles = getattr(scene, "cycles", None)
+    saved = {
+        "x": scene.render.resolution_x,
+        "y": scene.render.resolution_y,
+        "pct": scene.render.resolution_percentage,
+        "fmt": scene.render.image_settings.file_format,
+        "path": scene.render.filepath,
+        "camera": scene.camera,
+        "engine": scene.render.engine,
+        "eevee_samples": getattr(eevee, "taa_render_samples", None),
+        "cycles_samples": getattr(cycles, "samples", None),
+    }
+    display = getattr(scene, "display", None)
+    shading_state = getattr(display, "shading", None)
+    saved_shading = None
+    if shading_state is not None:
+        saved_shading = {}
+        for key in ("type", "light", "color_type", "single_color"):
+            if hasattr(shading_state, key):
+                saved_shading[key] = getattr(shading_state, key)
+    engine = _see_engine(scene, args.get("engine"))
+    samples = args.get("samples")
+    files = []
+    sheet_image = None
+    data = b""
+    shown = None
+    try:
+        auto_data = bpy.data.cameras.new("__bkit_see_camera")
+        auto_data.type = "ORTHO"
+        auto_camera = bpy.data.objects.new("__bkit_see_camera", auto_data)
+        auto_camera.rotation_mode = "XYZ"
+        scene.collection.objects.link(auto_camera)
+        scene.camera = auto_camera
+        scene.render.resolution_x = width
+        scene.render.resolution_y = height
+        scene.render.resolution_percentage = 100
+        scene.render.image_settings.file_format = "PNG"
+        if shading == "rendered":
+            if engine:
+                scene.render.engine = engine
+            if samples is not None:
+                _see_samples(scene, samples)
+        else:
+            scene.render.engine = "BLENDER_WORKBENCH"
+            shading_state = getattr(getattr(scene, "display", None), "shading", None)
+            if shading_state is None:
+                raise CommandError("E_UNSUPPORTED", "this Blender has no Workbench shading settings")
+            if shading == "wireframe":
+                shading_state.type = "WIREFRAME"
+            elif shading == "material":
+                shading_state.type = "SOLID"
+                shading_state.color_type = "MATERIAL"
+                shading_state.light = "FLAT"
+            else:
+                shading_state.type = "SOLID"
+                shading_state.light = "STUDIO"
+                if shading == "clay":
+                    shading_state.color_type = "SINGLE"
+                    if hasattr(shading_state, "single_color"):
+                        shading_state.single_color = (0.8, 0.78, 0.74)
+                else:
+                    shading_state.color_type = "MATERIAL"
+        aspect = width / height
+        for index, name in enumerate(cleaned):
+            direction = Vector(_SEE_ANGLE_DIRS[name]).normalized()
+            auto_camera.location = center + direction * (radius * 4.0 + 1.0)
+            auto_camera.rotation_euler = (-direction).to_track_quat("-Z", "Y").to_euler()
+            right = auto_camera.rotation_euler.to_matrix() @ Vector((1.0, 0.0, 0.0))
+            up = auto_camera.rotation_euler.to_matrix() @ Vector((0.0, 1.0, 0.0))
+            half_w = max(abs((corner - center).dot(right)) for corner in corners) or 0.01
+            half_h = max(abs((corner - center).dot(up)) for corner in corners) or 0.01
+            if aspect >= 1.0:
+                auto_data.ortho_scale = max(2.0 * half_w, 2.0 * half_h * aspect) * 1.1
+            else:
+                auto_data.ortho_scale = max(2.0 * half_h, 2.0 * half_w / aspect) * 1.1
+            auto_data.clip_start = max(0.001, radius * 0.01)
+            auto_data.clip_end = max(100.0, radius * 12.0)
+            handle, temporary = tempfile.mkstemp(suffix=".png", prefix="bkit_angle_")
+            os.close(handle)
+            files.append(temporary)
+            scene.render.filepath = temporary
+            bpy.ops.render.render(write_still=True)
+
+        import numpy
+
+        sheet = numpy.zeros((sheet_h, sheet_w, 4), dtype=numpy.float32)
+        sheet[..., 3] = 1.0
+        for index, temporary in enumerate(files):
+            image = bpy.data.images.load(temporary)
+            try:
+                w, h = image.size[0], image.size[1]
+                buffer = numpy.empty(w * h * 4, dtype=numpy.float32)
+                image.pixels.foreach_get(buffer)
+            finally:
+                bpy.data.images.remove(image)
+            col = index % cols
+            row = index // cols
+            bottom = sheet_h - (row + 1) * height
+            sheet[bottom:bottom + h, col * width:col * width + w, :] = buffer.reshape(h, w, 4)
+        sheet_image = bpy.data.images.new("__bkit_see_sheet", sheet_w, sheet_h, alpha=True)
+        sheet_image.pixels.foreach_set(sheet.reshape(-1))
+        if out_path:
+            written = out_path
+        else:
+            handle, written = tempfile.mkstemp(suffix=".png", prefix="bkit_sheet_")
+            os.close(handle)
+            temp_out = written
+        sheet_image.filepath_raw = written
+        sheet_image.file_format = "PNG"
+        sheet_image.save()
+        with open(written, "rb") as stream:
+            data = stream.read()
+        shown = "angles:" + ",".join(cleaned)
+    finally:
+        scene.render.resolution_x = saved["x"]
+        scene.render.resolution_y = saved["y"]
+        scene.render.resolution_percentage = saved["pct"]
+        scene.render.image_settings.file_format = saved["fmt"]
+        scene.render.filepath = saved["path"]
+        scene.camera = saved["camera"]
+        scene.render.engine = saved["engine"]
+        if saved["eevee_samples"] is not None:
+            eevee.taa_render_samples = saved["eevee_samples"]
+        if saved["cycles_samples"] is not None:
+            cycles.samples = saved["cycles_samples"]
+        if saved_shading is not None and shading_state is not None:
+            for key, value in saved_shading.items():
+                try:
+                    setattr(shading_state, key, value)
+                except (AttributeError, TypeError, ValueError):
+                    pass
+        for temporary in files:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+        if sheet_image is not None:
+            bpy.data.images.remove(sheet_image)
+        try:
+            bpy.data.objects.remove(auto_camera, do_unlink=True)
+        except UnboundLocalError:
+            pass
+        try:
+            bpy.data.cameras.remove(auto_data)
+        except UnboundLocalError:
+            pass
+    if not data.startswith(b"\x89PNG"):
+        raise CommandError("E_INTERNAL", "angle sheet render did not produce a PNG")
+    result = {
+        "bytes": len(data),
+        "width": sheet_w,
+        "height": sheet_h,
+        "camera": shown,
+        "engine": saved["engine"] if (shading == "rendered" and not engine) else ("BLENDER_WORKBENCH" if shading != "rendered" else engine),
+        "object": focus.name,
+        "angles": cleaned,
+        "shading": shading,
+        "tile": {"width": width, "height": height},
+    }
+    if out_path:
+        result.update(path=out_path, mtime=os.path.getmtime(out_path))
+        return result
+    result["image"] = base64.b64encode(data).decode("ascii")
+    return result
+
+
 def _frame_camera(bounds: dict, width: int, height: int):
     """Return (location, euler, distance) for a 3/4 view fitting world bounds."""
     center = [float(value) for value in bounds["center"]]
@@ -583,6 +878,14 @@ def cmd_see(args: dict) -> dict:
 
     if args.get("viewport"):
         return _see_viewport(args)
+    if args.get("view") is not None:
+        view = str(args.get("view")).lower()
+        if view == "angles":
+            return _see_angles(args)
+        if view != "camera":
+            raise CommandError("E_BAD_ARGS", "view must be camera or angles")
+    elif args.get("shading") is not None:
+        raise CommandError("E_BAD_ARGS", "shading requires view=angles")
     scene = bpy.context.scene
     width = args.get("width", 640)
     height = args.get("height", 480)
@@ -741,6 +1044,7 @@ def register(executor: Executor) -> None:
     executor.register("bkit_txn", cmd_txn)
     executor.register("bkit_verify", cmd_verify)
     executor.register("bkit_see", cmd_see)
+    executor.register("bkit_focus", cmd_focus)
     executor.register("bkit_exec", cmd_exec)
     executor.register("bkit_catalog", cmd_catalog)
     executor.register("bkit_query", cmd_query)

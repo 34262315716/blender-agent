@@ -1,5 +1,10 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 单物体聚焦锁与多视角预览
+
+- 新增 `bkit_focus` 工具与 session 焦点状态：object.create 后自动锁定新物体，锁定时编辑其它物体返回 `E_CONFLICT`，`{finish: true}` 释放；`bkit_txn` 一次最多创建一个物体。
+- `bkit_see` 新增 `view=angles`：正交多视角拼图（iso/front/right/top 可配），`shading` 支持 solid/clay/material/wireframe/rendered（Workbench）；单格 64..1024，输出 2 列拼图 PNG。
+
 ## 未发布 · 2026-12-15 · mesh.knife 连续切割
 
 - 新增 `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（`points`）或多条直线（`lines`）切割；起止点可以是面内/边上的任意点，不限于面顶点；每段只切线段真正穿过的共面面片（2D 线段-多边形相交判定），每段用垂直于面平面的平面切。

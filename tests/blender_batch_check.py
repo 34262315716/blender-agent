@@ -15,6 +15,7 @@ for key in ("object.create", "transform.set", "transform.snap", "modifier.add",
     domain, verb = key.split(".")
     example = commands.cmd_catalog(dict(domain=domain, verb=verb))["example"]
     commands.cmd_edit(example)
+    commands.cmd_focus({"finish": True})  # the focus lock lets one object be built at a time
 assert bpy.data.objects["Cube"].material_slots[-1].material.name == "Clay"
 assert abs(bpy.data.objects["Cube"].modifiers["Rim"].width - 0.03) < 1e-6
 

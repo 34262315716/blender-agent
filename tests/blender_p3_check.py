@@ -224,8 +224,8 @@ expect_error("DISP_BAD_TYPE",
              "E_BAD_ARGS")
 
 print("== scene random colours ==")
-show("RAND_CREATE_A", lambda: call("RandA", "object", "create", {"type": "MESH"}))
-show("RAND_CREATE_B", lambda: call("RandB", "object", "create", {"type": "MESH"}))
+show("RAND_CREATE_A", lambda: (commands.cmd_focus({"finish": True}), call("RandA", "object", "create", {"type": "MESH"}))[1])
+show("RAND_CREATE_B", lambda: (commands.cmd_focus({"finish": True}), call("RandB", "object", "create", {"type": "MESH"}))[1])
 random_on = show("RAND_ON", lambda: call("", "scene", "set", {"random_colors": True}))
 if random_on is not None:
     colours = [tuple(round(float(value), 6) for value in bpy.data.objects[name].color)

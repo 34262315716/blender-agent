@@ -12,7 +12,9 @@ from bkit.protocol import CommandError
 
 
 def create(name, **props):
+    commands.cmd_focus({"finish": True})
     commands.cmd_edit(dict(domain="object", verb="create", target=name, props=props))
+    commands.cmd_focus({"finish": True})
     return bpy.data.objects[name]
 
 
