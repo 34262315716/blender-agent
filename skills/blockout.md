@@ -11,6 +11,8 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 blockout 只用于**单个物体/单个部件**的形状起步，不是先给整个场景摆粗模；场景里每个物体要单独走完 blockout → 体块 → 细节 → 材质 → 自检，再进入下一件，最后统一组装。
 
+一次只做一个物体；参考图不清晰时按现实逻辑和风格推断细节，并在交付时说明。
+
 
 ## 场景里的用法
 
