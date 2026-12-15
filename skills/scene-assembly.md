@@ -82,6 +82,6 @@ COL_Trash / COL_Ref
 
 ## 缺口与绕行
 
-- bkit 没有集合实例（collection instance）专用动词；用 `object.duplicate {linked:true}` 或 `bkit_exec`。
+- 集合实例用 `object.instance {collection}`（对象须是 EMPTY）+ `object.instance_clear`。
 - 没有库链接/覆盖专用动词；用 `bkit_exec` 或界面。
 - 没有流送体积/关卡组织动词；用集合 + 命名约定。

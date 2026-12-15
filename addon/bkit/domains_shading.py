@@ -34,6 +34,7 @@ from bkit.protocol import CommandError
 
 Str = "str"
 Float = "float"
+Int = "int"
 Bool = "bool"
 Any_ = "any"
 
@@ -721,6 +722,34 @@ def _texture_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 note = "unpacked"
         return {"kind": kind, "name": name, "image": image.name, "packed": _packed(image),
                 "filepath": getattr(image, "filepath", ""), "note": note}
+    if verb == "bake":
+        name = _string(props.get("object"), "object")
+        obj = bpy.data.objects.get(name)
+        if obj is None:
+            raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+        view_layer = bpy.context.view_layer
+        objects = getattr(view_layer, "objects", None)
+        if objects is not None:
+            try:
+                objects.active = obj
+            except (AttributeError, TypeError):
+                pass
+        try:
+            obj.select_set(True)
+        except (AttributeError, RuntimeError):
+            pass
+        kwargs = {"type": str(props.get("type", "DIFFUSE")).upper()}
+        for key in ("margin", "use_selected_to_active", "cage_extrusion",
+                    "max_ray_distance", "pass_filter"):
+            if key in props:
+                kwargs[key] = props[key]
+        try:
+            result = bpy.ops.object.bake(**kwargs)
+        except (AttributeError, RuntimeError, TypeError) as exc:
+            raise CommandError("E_OPERATOR", f"bake failed: {exc}") from exc
+        if "FINISHED" not in result:
+            raise CommandError("E_OPERATOR", f"bake failed: {result}")
+        return {"object": obj.name, "baked": True, "type": kwargs["type"]}
     if verb == "list":
         return {"textures": [_texture_summary(texture) for texture in bpy.data.textures],
                 "images": [_image_summary(image) for image in bpy.data.images]}
@@ -750,6 +779,8 @@ def _texture_precheck(target: str, verb: str, props: dict) -> None:
             _string(props["name"], "name")
     elif verb in ("set", "pack", "unpack", "remove"):
         _string(props.get("name") or target, "name")
+    elif verb == "bake":
+        _string(props.get("object"), "object")
 
 
 # ------------------------------------------------------------------- shading
@@ -1075,9 +1106,13 @@ DOMAINS: dict[str, dict] = {
             "unpack": {"name": Str},
             "list": {},
             "remove": {"name": Str},
+            "bake": {"object": Str, "type": Str, "margin": Int, "use_selected_to_active": Bool,
+                     "cage_extrusion": Float, "max_ray_distance": Float,
+                     "pass_filter": Any_},
         },
         "target_kind": "texture",
-        "no_target_verbs": ("create", "load_image", "set", "pack", "unpack", "list", "remove"),
+        "no_target_verbs": ("create", "load_image", "set", "pack", "unpack", "list", "remove",
+                            "bake"),
         "precheck": _texture_precheck,
         "apply": _texture_apply,
     },

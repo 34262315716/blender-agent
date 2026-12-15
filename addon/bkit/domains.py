@@ -600,7 +600,9 @@ MODIFIER_TYPES = {
     "WELD", "WEIGHTED_NORMAL", "EDGE_SPLIT", "TRIANGULATE", "REMESH",
     "DISPLACE", "SMOOTH", "CAST", "CURVE", "LATTICE", "SHRINKWRAP",
     "ARMATURE", "HOOK", "MASK", "MESH_CACHE", "NODES", "OCEAN", "PARTICLE_SYSTEM",
-    "SIMPLE_DEFORM", "SKIN",
+    "SIMPLE_DEFORM", "SKIN", "CLOTH", "SOFT_BODY", "DECIMATE", "COLLISION",
+    "FLUID", "DATA_TRANSFER", "VOLUME_TO_MESH", "SURFACE_DEFORM", "WIREFRAME",
+    "BUILD", "CORRECTIVE_SMOOTH", "LAPLACIANSMOOTH", "LAPLACIANDEFORM", "MULTIRES",
 }
 
 
@@ -1004,6 +1006,22 @@ def _object_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "delete":
         bpy.data.objects.remove(obj, do_unlink=True)
         return {"deleted": target}
+    if verb == "instance":
+        if obj.type != "EMPTY":
+            raise CommandError("E_BAD_ARGS",
+                               f"{obj.name!r} is {obj.type}; collection instances need an "
+                               "EMPTY (create one with object.create type=EMPTY)")
+        collection_name = str(props["collection"])
+        collection = bpy.data.collections.get(collection_name)
+        if collection is None:
+            raise CommandError("E_NOT_FOUND", f"no collection named {collection_name!r}")
+        obj.instance_type = "COLLECTION"
+        obj.instance_collection = collection
+        return {"object": obj.name, "instance_collection": collection.name}
+    if verb == "instance_clear":
+        obj.instance_type = "NONE"
+        obj.instance_collection = None
+        return {"object": obj.name, "instance_collection": None}
     if verb == "duplicate":
         collection_name = str(props.get("collection", ""))
         collection = _collection_get(collection_name) if collection_name else bpy.context.scene.collection
@@ -1316,6 +1334,16 @@ def _material_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"created": material.name,
                 "color": list(color) if color is not None else None,
                 "color_rgba": rgba, "principled": node.name, "set": applied}
+    if verb == "duplicate":
+        new_name = props["new_name"]
+        if bpy.data.materials.get(new_name) is not None:
+            raise CommandError("E_CONFLICT", f"a material named {new_name!r} already exists")
+        material = bpy.data.materials.get(target)
+        if material is None:
+            raise CommandError("E_NOT_FOUND", f"no material named {target!r}")
+        copy = material.copy()
+        copy.name = new_name
+        return {"duplicated": target, "new": copy.name}
     if verb == "assign":
         name = props["name"]
         material = bpy.data.materials.get(name)
@@ -1422,7 +1450,7 @@ def _text_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 # ------------------------------------------------------------------------- io
 
 
-IO_FORMATS = ("obj", "fbx", "gltf", "stl")
+IO_FORMATS = ("obj", "fbx", "gltf", "stl", "usd", "alembic")
 
 
 def _import_operator(fmt: str) -> Any:
@@ -1432,6 +1460,10 @@ def _import_operator(fmt: str) -> Any:
         return bpy.ops.import_scene.fbx
     if fmt == "gltf":
         return bpy.ops.import_scene.gltf
+    if fmt == "usd":
+        return bpy.ops.wm.usd_import
+    if fmt == "alembic":
+        return bpy.ops.wm.alembic_import
     return bpy.ops.wm.stl_import
 
 
@@ -1442,6 +1474,10 @@ def _export_operator(fmt: str) -> Any:
         return bpy.ops.export_scene.fbx
     if fmt == "gltf":
         return bpy.ops.export_scene.gltf
+    if fmt == "usd":
+        return bpy.ops.wm.usd_export
+    if fmt == "alembic":
+        return bpy.ops.wm.alembic_export
     return bpy.ops.wm.stl_export
 
 
@@ -1519,15 +1555,37 @@ def _io_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         raise CommandError("E_BAD_ARGS", f"unsupported format {fmt!r}; use {list(IO_FORMATS)}")
     if verb == "export":
         operator = _export_operator(fmt)
-        kwargs = _supported_kwargs(operator, {"filepath": path})
-        operator(**kwargs)
+        kwargs = {"filepath": path}
+        options = props.get("options")
+        if isinstance(options, dict):
+            kwargs.update(options)
+        selected = props.get("objects")
+        if selected:
+            for candidate in bpy.context.view_layer.objects:
+                candidate.select_set(False)
+            for name in selected:
+                target_obj = bpy.data.objects.get(name)
+                if target_obj is None:
+                    raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+                target_obj.select_set(True)
+            kwargs["use_selection"] = True
+        operator(**_supported_kwargs(operator, kwargs))
         size = _file_size(path)
-        return {"exported": path, "format": fmt, "bytes": size}
+        result = {"exported": path, "format": fmt, "bytes": size}
+        if isinstance(options, dict):
+            result["options"] = sorted(options.keys())
+        if selected:
+            result["objects"] = list(selected)
+        return result
     if verb == "import":
         axis = plan.import_axis_kwargs(fmt, props)
         before = set(bpy.data.objects.keys())
         operator = _import_operator(fmt)
-        operator(**_supported_kwargs(operator, {"filepath": path, **axis}))
+        kwargs = {"filepath": path, **axis}
+        options = props.get("options")
+        if isinstance(options, dict):
+            kwargs.update(options)
+        operator(**_supported_kwargs(operator, kwargs))
         names = [name for name in bpy.data.objects.keys() if name not in before]
         applied: list[str] = []
         skipped: list[dict] = []
@@ -1762,6 +1820,24 @@ def _channelbag(obj: Any) -> Any:
     return action  # 4.x fallback: action itself exposes fcurves
 
 
+INTERPOLATIONS = ("CONSTANT", "LINEAR", "BEZIER", "SINE", "QUAD", "CUBIC",
+                  "QUART", "QUINT", "EXPO", "CIRC", "BACK", "BOUNCE", "ELASTIC")
+
+
+def _animation_precheck(target: str, verb: str, props: dict) -> None:
+    if verb == "keyframe" and "interpolation" in props:
+        mode = str(props["interpolation"]).upper()
+        if mode not in INTERPOLATIONS:
+            raise CommandError("E_BAD_ARGS",
+                               f"interpolation must be one of {list(INTERPOLATIONS)}, not {mode!r}")
+    if verb in ("action_create", "action_assign"):
+        if not isinstance(props.get("name"), str) or not props["name"]:
+            raise CommandError("E_BAD_ARGS", f"{verb} needs a name")
+    if verb in ("driver_add", "driver_remove"):
+        if not isinstance(props.get("data_path"), str) or not props["data_path"]:
+            raise CommandError("E_BAD_ARGS", f"{verb} needs a data_path")
+
+
 def _animation_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "keyframe":
         path = props["data_path"]
@@ -1769,14 +1845,74 @@ def _animation_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         if "value" in props:
             setattr(obj, path, props["value"])
         obj.keyframe_insert(data_path=path, frame=frame)
-        return {"keyframed": path, "frame": frame}
+        mode = None
+        if "interpolation" in props:
+            mode = str(props["interpolation"]).upper()
+            bag = _channelbag(obj)
+            for curve in getattr(bag, "fcurves", []) if bag is not None else []:
+                if curve.data_path != path:
+                    continue
+                for point in curve.keyframe_points:
+                    if abs(point.co[0] - float(frame)) < 0.5:
+                        point.interpolation = mode
+        result = {"keyframed": path, "frame": frame}
+        if mode is not None:
+            result["interpolation"] = mode
+        return result
     if verb == "clear":
         obj.animation_data_clear()
         return {"cleared": True}
+    if verb == "action_list":
+        return {"actions": [action.name for action in bpy.data.actions]}
+    if verb == "action_create":
+        name = str(props["name"])
+        if bpy.data.actions.get(name) is not None:
+            raise CommandError("E_CONFLICT", f"an action named {name!r} already exists")
+        action = bpy.data.actions.new(name)
+        animated = obj.animation_data or obj.animation_data_create()
+        animated.action = action
+        return {"object": obj.name, "action": action.name, "created": True}
+    if verb == "action_assign":
+        name = str(props["name"])
+        action = bpy.data.actions.get(name)
+        if action is None:
+            raise CommandError("E_NOT_FOUND", f"no action named {name!r}")
+        animated = obj.animation_data or obj.animation_data_create()
+        animated.action = action
+        return {"object": obj.name, "action": action.name}
+    if verb == "driver_add":
+        path = props["data_path"]
+        index = int(props.get("index", 0))
+        expression = str(props.get("expression", ""))
+        try:
+            curve = obj.driver_add(path, index)
+        except (TypeError, RuntimeError) as exc:
+            raise CommandError("E_BAD_ARGS", f"cannot add driver to {path!r}: {exc}") from exc
+        curve.driver.expression = expression
+        return {"object": obj.name, "data_path": path, "index": index,
+                "expression": expression}
+    if verb == "driver_remove":
+        path = props["data_path"]
+        index = int(props.get("index", 0))
+        try:
+            obj.driver_remove(path, index)
+        except (TypeError, RuntimeError) as exc:
+            raise CommandError("E_NOT_FOUND", f"no driver at {path!r}: {exc}") from exc
+        return {"object": obj.name, "data_path": path, "index": index, "removed": True}
+    if verb == "driver_list":
+        animated = obj.animation_data
+        drivers = []
+        if animated is not None:
+            for curve in getattr(animated, "drivers", []):
+                drivers.append({"data_path": curve.data_path, "index": curve.array_index,
+                                "expression": curve.driver.expression})
+        return {"object": obj.name, "drivers": drivers}
     bag = _channelbag(obj)
     if bag is None:
         if verb == "list":
             return {"channels": []}
+        if verb == "loop_check":
+            return {"object": obj.name, "loop": False, "channels": []}
         raise CommandError("E_NOT_FOUND", f"{target!r} has no animation data")
     fcurves = getattr(bag, "fcurves", [])
     if verb == "list":
@@ -1789,8 +1925,28 @@ def _animation_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 "path": curve.data_path,
                 "index": curve.array_index,
                 "frames": [round(point.co[0], 3) for point in curve.keyframe_points],
+                "interpolations": [getattr(point, "interpolation", "BEZIER")
+                                   for point in curve.keyframe_points],
             })
         return {"channels": channels}
+    if verb == "loop_check":
+        wanted = props.get("data_path")
+        channels = []
+        loop = True
+        for curve in fcurves:
+            if wanted and curve.data_path != wanted:
+                continue
+            points = sorted(curve.keyframe_points, key=lambda point: point.co[0])
+            if len(points) < 2:
+                continue
+            first = points[0].co[1]
+            last = points[-1].co[1]
+            same = abs(first - last) <= 1e-4
+            loop = loop and same
+            channels.append({"path": curve.data_path, "index": curve.array_index,
+                             "first": round(first, 4), "last": round(last, 4),
+                             "loop": same})
+        return {"object": obj.name, "loop": loop, "channels": channels}
     if verb == "delete":
         path = props["data_path"]
         frame = float(props["frame"])
@@ -1940,25 +2096,54 @@ def _light_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
 # --------------------------------------------------------------------- camera
 
 
+def _camera_settings(data: Any, props: dict, applied: list[str]) -> None:
+    if "lens" in props:
+        data.lens = float(props["lens"])
+        applied.append("lens")
+    if "sensor_width" in props:
+        data.sensor_width = float(props["sensor_width"])
+        applied.append("sensor_width")
+    if "sensor_fit" in props:
+        fit = str(props["sensor_fit"]).upper()
+        if fit not in ("AUTO", "HORIZONTAL", "VERTICAL"):
+            raise CommandError("E_BAD_ARGS",
+                               f"sensor_fit must be AUTO, HORIZONTAL or VERTICAL, not {fit!r}")
+        data.sensor_fit = fit
+        applied.append("sensor_fit")
+    for key in ("shift_x", "shift_y"):
+        if key in props:
+            setattr(data, key, float(props[key]))
+            applied.append(key)
+    dof = getattr(data, "dof", None)
+    for key in ("dof", "focus_distance", "aperture_fstop"):
+        if key in props and dof is None:
+            raise CommandError("E_UNSUPPORTED", "this camera has no depth of field settings")
+    if "dof" in props:
+        dof.use_dof = bool(props["dof"])
+        applied.append("dof")
+    for key in ("focus_distance", "aperture_fstop"):
+        if key in props:
+            setattr(dof, key, float(props[key]))
+            applied.append(key)
+
+
 def _camera_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "create":
         data = bpy.data.cameras.new(target)
-        if "lens" in props:
-            data.lens = float(props["lens"])
+        applied = []
+        _camera_settings(data, props, applied)
         created = bpy.data.objects.new(target, data)
         if "location" in props:
             created.location = props["location"]
         if "rotation" in props:
             created.rotation_euler = props["rotation"]
         bpy.context.scene.collection.objects.link(created)
-        return {"created": created.name, "lens": data.lens}
+        return {"created": created.name, "lens": data.lens, "set": applied}
     if obj.type != "CAMERA":
         raise CommandError("E_BAD_ARGS", f"{target!r} is {obj.type}, not a CAMERA")
     if verb == "set":
         applied = []
-        if "lens" in props:
-            obj.data.lens = float(props["lens"])
-            applied.append("lens")
+        _camera_settings(obj.data, props, applied)
         for key in ("location", "rotation_euler"):
             if key in props:
                 setattr(obj, key, props[key])
@@ -2003,6 +2188,28 @@ def _world_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                     node.inputs["Strength"].default_value = float(props["strength"])
                     break
             applied.append("strength")
+        if "hdri" in props:
+            raw = str(props["hdri"])
+            path = os.path.abspath(os.path.expanduser(raw))
+            if not os.path.isfile(path):
+                raise CommandError("E_NOT_FOUND", f"no image file at {path!r}")
+            tree = getattr(world, "node_tree", None)
+            if tree is None:
+                raise CommandError("E_BAD_ARGS", f"world {world.name!r} has no node tree")
+            background = next((node for node in tree.nodes if node.type == "BACKGROUND"), None)
+            if background is None:
+                raise CommandError("E_NOT_FOUND", "world has no Background node")
+            try:
+                image = bpy.data.images.load(path, check_existing=True)
+            except RuntimeError as exc:
+                raise CommandError("E_NOT_FOUND", f"cannot load {path!r}: {exc}") from exc
+            env = next((node for node in tree.nodes if node.type == "TEX_ENVIRONMENT"), None)
+            if env is None:
+                env = tree.nodes.new("ShaderNodeTexEnvironment")
+                env.name = "bkit_hdri"
+            env.image = image
+            tree.links.new(env.outputs["Color"], background.inputs["Color"])
+            applied.append("hdri")
         return {"name": world.name, "set": applied}
     if verb == "activate":
         bpy.context.scene.world = world
@@ -2026,6 +2233,11 @@ SCENE_RENDER_PROPS = {
     "samples": Int,
     "filepath": Str,
     "random_colors": Bool,
+    "view_transform": Str,
+    "look": Str,
+    "exposure": Float,
+    "gamma": Float,
+    "file_format": Str,
 }
 
 
@@ -2126,6 +2338,16 @@ def _scene_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 setattr(scene.render, key, props[key])
         if "samples" in props:
             scene.eevee.taa_render_samples = int(props["samples"])
+        view = getattr(scene, "view_settings", None)
+        if view is not None:
+            for key in ("view_transform", "look"):
+                if key in props:
+                    setattr(view, key, props[key])
+            for key in ("exposure", "gamma"):
+                if key in props:
+                    setattr(view, key, float(props[key]))
+        if "file_format" in props:
+            scene.render.image_settings.file_format = str(props["file_format"])
         after = {
             "engine": scene.render.engine,
             "resolution": [scene.render.resolution_x, scene.render.resolution_y],
@@ -2958,6 +3180,9 @@ def _modifier_precheck(target: str, verb: str, props: dict) -> None:
 def _material_precheck(target: str, verb: str, props: dict) -> None:
     if verb == "create":
         plan.material_params(props)
+    if verb == "duplicate":
+        if not isinstance(props.get("new_name"), str) or not props["new_name"]:
+            raise CommandError("E_BAD_ARGS", "duplicate needs a non-empty new_name")
 
 
 def _collection_precheck(target: str, verb: str, props: dict) -> None:
@@ -2968,6 +3193,15 @@ def _collection_precheck(target: str, verb: str, props: dict) -> None:
 def _io_precheck(target: str, verb: str, props: dict) -> None:
     if "path" not in props:
         raise CommandError("E_BAD_ARGS", "io needs a path")
+    if "options" in props and not isinstance(props["options"], dict):
+        raise CommandError("E_BAD_ARGS", "options must be an object of operator arguments")
+    if "objects" in props:
+        names = props["objects"]
+        if not isinstance(names, (list, tuple)) or not names:
+            raise CommandError("E_BAD_ARGS", "objects must be a non-empty list of object names")
+        for name in names:
+            if not isinstance(name, str) or not name:
+                raise CommandError("E_BAD_ARGS", "objects must contain non-empty names")
     if verb == "import":
         plan.import_axis_kwargs(str(props.get("format", "obj")), props)
 
@@ -3198,6 +3432,58 @@ def _data_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_NOT_FOUND", f"no shape key {props['name']!r}")
         block.value = float(props["value"])
         return {"object": obj.name, "key": block.name, "value": block.value}
+    if verb in ("color_list", "color_create", "color_set", "color_remove"):
+        mesh = getattr(obj, "data", None)
+        attrs = getattr(mesh, "color_attributes", None)
+        if attrs is None:
+            raise CommandError("E_BAD_ARGS", f"{obj.name!r} has no color attributes")
+        if verb == "color_list":
+            active = getattr(attrs, "active_color", None)
+            return {"object": obj.name,
+                    "colors": [{"name": attr.name, "domain": attr.domain,
+                                "data_type": attr.data_type} for attr in attrs],
+                    "active": getattr(active, "name", None)}
+        if verb == "color_create":
+            name = str(props["name"])
+            if attrs.get(name) is not None:
+                raise CommandError("E_CONFLICT", f"a color attribute named {name!r} already exists")
+            domain = str(props.get("domain", "CORNER")).upper()
+            if domain not in ("CORNER", "POINT"):
+                raise CommandError("E_BAD_ARGS", "domain must be CORNER or POINT")
+            data_type = str(props.get("data_type", "BYTE_COLOR")).upper()
+            if data_type not in ("BYTE_COLOR", "FLOAT_COLOR"):
+                raise CommandError("E_BAD_ARGS", "data_type must be BYTE_COLOR or FLOAT_COLOR")
+            attr = attrs.new(name, data_type, domain)
+            return {"object": obj.name, "name": attr.name, "domain": attr.domain,
+                    "data_type": attr.data_type}
+        attr = attrs.get(str(props["name"]))
+        if attr is None:
+            raise CommandError("E_NOT_FOUND", f"no color attribute named {props['name']!r}")
+        if verb == "color_remove":
+            attrs.remove(attr)
+            return {"object": obj.name, "removed": str(props["name"])}
+        color = props["color"]
+        if not isinstance(color, (list, tuple)) or len(color) not in (3, 4):
+            raise CommandError("E_BAD_ARGS", "color must be three or four numbers")
+        rgba = [float(value) for value in color] + ([1.0] if len(color) == 3 else [])
+        indices = props.get("indices")
+        total = len(attr.data)
+        if indices is None:
+            targets = list(range(total))
+        else:
+            if not isinstance(indices, (list, tuple)):
+                raise CommandError("E_BAD_ARGS", "indices must be a list")
+            targets = []
+            for raw in indices:
+                if isinstance(raw, bool) or not isinstance(raw, int):
+                    raise CommandError("E_BAD_ARGS", "indices must be integers")
+                if raw < 0 or raw >= total:
+                    raise CommandError("E_BAD_ARGS",
+                                       f"index {raw} is outside 0..{total - 1}")
+                targets.append(raw)
+        for index in targets:
+            attr.data[index].color = rgba
+        return {"object": obj.name, "name": attr.name, "set": len(targets), "color": rgba}
     raise CommandError("E_BAD_ARGS", f"unsupported data verb {verb!r}")
 
 
@@ -3234,6 +3520,8 @@ DOMAINS: dict[str, dict] = {
             "rename": {"name": Str},
             "delete": {},
             "duplicate": {"collection": Str, "linked": Bool},
+            "instance": {"collection": Str},
+            "instance_clear": {},
             "empty_image": {"path": Str, "size": Float, "depth": Str,
                             "opacity": Float, "location": Vec3, "rotation": Vec3},
             "parent": {"parent": Str, "parent_type": Str, "keep_transform": Bool,
@@ -3263,11 +3551,12 @@ DOMAINS: dict[str, dict] = {
         "label": "Materials (create a Principled material, assign, clear slots)",
         "verbs": {
             "create": {"color": Vec3, "metallic": Float, "roughness": Float, "alpha": Float},
+            "duplicate": {"new_name": Str},
             "assign": {"name": Str},
             "clear": {},
             "remove": {},
         },
-        "no_target_verbs": ("create", "remove"),
+        "no_target_verbs": ("create", "remove", "duplicate"),
         "precheck": _material_precheck,
         "apply": _material_apply,
     },
@@ -3283,9 +3572,9 @@ DOMAINS: dict[str, dict] = {
     "io": {
         "label": "Import and export (obj, fbx, gltf, stl)",
         "verbs": {
-            "export": {"format": Str, "path": Str},
+            "export": {"format": Str, "path": Str, "options": Any_, "objects": Any_},
             "import": {"format": Str, "path": Str, "axis_forward": Str, "axis_up": Str,
-                       "apply_rotation": Bool},
+                       "apply_rotation": Bool, "options": Any_},
         },
         "target_kind": "file",
         "no_target_verbs": ("export", "import"),
@@ -3293,13 +3582,21 @@ DOMAINS: dict[str, dict] = {
         "apply": _io_apply,
     },
     "animation": {
-        "label": "Keyframes (insert, list, delete, clear)",
+        "label": "Keyframes (insert, list, delete, clear), actions and drivers",
         "verbs": {
-            "keyframe": {"data_path": Str, "frame": Float, "value": Any_},
+            "keyframe": {"data_path": Str, "frame": Float, "value": Any_, "interpolation": Str},
             "list": {"data_path": Str},
             "delete": {"data_path": Str, "frame": Float},
             "clear": {},
+            "action_list": {},
+            "action_create": {"name": Str},
+            "action_assign": {"name": Str},
+            "driver_add": {"data_path": Str, "index": Int, "expression": Str},
+            "driver_remove": {"data_path": Str, "index": Int},
+            "driver_list": {},
+            "loop_check": {"data_path": Str},
         },
+        "precheck": _animation_precheck,
         "apply": _animation_apply,
     },
     "node": {
@@ -3329,8 +3626,14 @@ DOMAINS: dict[str, dict] = {
     "camera": {
         "label": "Cameras (create, set lens and transform, make active, remove)",
         "verbs": {
-            "create": {"lens": Float, "location": Vec3, "rotation": Vec3},
-            "set": {"lens": Float, "location": Vec3, "rotation_euler": Vec3, "active": Bool},
+            "create": {"lens": Float, "location": Vec3, "rotation": Vec3,
+                       "sensor_width": Float, "sensor_fit": Str, "shift_x": Float,
+                       "shift_y": Float, "dof": Bool, "focus_distance": Float,
+                       "aperture_fstop": Float},
+            "set": {"lens": Float, "location": Vec3, "rotation_euler": Vec3, "active": Bool,
+                    "sensor_width": Float, "sensor_fit": Str, "shift_x": Float,
+                    "shift_y": Float, "dof": Bool, "focus_distance": Float,
+                    "aperture_fstop": Float},
             "remove": {},
         },
         "no_target_verbs": ("create",),
@@ -3340,7 +3643,7 @@ DOMAINS: dict[str, dict] = {
         "label": "World environment (create, set color and strength, activate)",
         "verbs": {
             "create": {},
-            "set": {"color": Vec3, "strength": Float},
+            "set": {"color": Vec3, "strength": Float, "hdri": Str},
             "activate": {},
             "remove": {},
         },
@@ -3496,6 +3799,10 @@ DOMAINS: dict[str, dict] = {
             "shapekey_list": {},
             "shapekey_add": {"name": Str},
             "shapekey_set": {"name": Str, "value": Float},
+            "color_list": {},
+            "color_create": {"name": Str, "domain": Str, "data_type": Str},
+            "color_set": {"name": Str, "color": Any_, "indices": Any_},
+            "color_remove": {"name": Str},
         },
         "apply": _data_apply,
     },

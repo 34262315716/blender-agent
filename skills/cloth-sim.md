@@ -74,7 +74,7 @@ bkit 动词：`mesh.extrude` / `mesh.inset` / `meshx.subdivide` / `meshx.loop_cu
 
 ## 缺口与绕行
 
-- bkit 没有布料模拟参数设置专用动词（除 `modifier.add {type:"CLOTH"}` 的 `*` 属性）；用 `modifier.set` 传属性或 `bkit_exec`。
+- 布料用 `modifier.add {type:"CLOTH"}` + `modifier.set` 传属性；模拟参数仍可 `bkit_exec`。
 - 没有预沉降专用动词；用 `physics.bake {scope:"cloth"}` 或 `bkit_exec`。
 - 没有形态键烘焙动词；用 `data.shapekey_add/set` 或 `bkit_exec`。
 - 没有 Alembic/USD 导出动词；用 `bkit_exec` 或界面。

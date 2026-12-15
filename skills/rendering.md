@@ -89,7 +89,7 @@ Exposure: 在合成里调，不要靠爆灯
 
 ## 缺口与绕行
 
-- 没有渲染通道（render passes）开关动词；用 `bkit_exec` 或界面。
-- 没有色彩管理（view transform/look）动词；用 `bkit_exec` 或界面。
-- 没有降噪开关动词；用 `bkit_exec` 或界面。
+- 渲染通道用 `render.set {passes: [diffuse, glossy, normal, z, ao]}`（也支持 volume 等）。
+- 色彩管理用 `scene.set {view_transform, look, exposure, gamma}`；文件格式用 `render.set {file_format}`。
+- 降噪用 `render.set {denoising: true}`（Cycles）。
 - 没有转台动画的专用动词；用 `animation.keyframe` + `render.animation`。

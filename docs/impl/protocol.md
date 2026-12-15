@@ -60,3 +60,20 @@
 - 无 `confirm_token`；用显式参数确认。
 - 命令面按对象模型组织（41 域 249 动词），不是设计稿的 202 条命令估算。
 - 工具面 13 个 MCP 工具。
+
+## 2026-12-15 新增动词
+
+- **io**：`export` / `import` 支持 `usd`、`alembic`；`options` 透传导出器参数；`objects` 只导出指定对象（设置 `use_selection`）。
+- **world**：`world.set {hdri}` 加载环境纹理并连到 Background。
+- **scene**：`scene.set {view_transform, look, exposure, gamma, file_format}`（色彩管理 + 输出格式）。
+- **render**：`render.set {passes, denoising, file_format}`；passes 按 5.3 的 direct/indirect/color 属性展开（diffuse/glossy/transmission/subsurface），volume 走 view_layer.cycles。
+- **camera**：`sensor_width`、`sensor_fit`、`shift_x`、`shift_y`、`dof`、`focus_distance`、`aperture_fstop`。
+- **animation**：`keyframe {interpolation}`、`action_create` / `action_assign` / `action_list`、`driver_add` / `driver_remove` / `driver_list`、`loop_check`。
+- **data**：`color_list` / `color_create` / `color_set` / `color_remove`（顶点色）。
+- **material**：`duplicate {new_name}`。
+- **object**：`instance {collection}` / `instance_clear`（对象须是 EMPTY）。
+- **meshx**：`auto_smooth {angle}`、`clear_custom_normals`、`quad {angle}`。
+- **physics**：`soft_body {object, enabled}`。
+- **texture**：`bake {object, type, margin, use_selected_to_active, cage_extrusion, max_ray_distance, pass_filter}`。
+- **geometry_nodes**：`node_types {pattern}`。
+- **modifier 类型**：新增 CLOTH、SOFT_BODY、DECIMATE、COLLISION、FLUID、DATA_TRANSFER、VOLUME_TO_MESH、SURFACE_DEFORM、WIREFRAME、BUILD、CORRECTIVE_SMOOTH、LAPLACIANSMOOTH、LAPLACIANDEFORM、MULTIRES。

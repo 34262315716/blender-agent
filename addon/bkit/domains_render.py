@@ -23,6 +23,39 @@ from bkit.protocol import CommandError
 Str = "str"
 Int = "int"
 Bool = "bool"
+Any_ = "any"
+
+# view_layer pass attributes; "ao" is an alias for ambient_occlusion.
+PASS_ATTRS = {
+    "combined": ("use_pass_combined",),
+    "z": ("use_pass_z",),
+    "mist": ("use_pass_mist",),
+    "normal": ("use_pass_normal",),
+    "diffuse": ("use_pass_diffuse_direct", "use_pass_diffuse_indirect",
+                "use_pass_diffuse_color"),
+    "glossy": ("use_pass_glossy_direct", "use_pass_glossy_indirect",
+               "use_pass_glossy_color"),
+    "transmission": ("use_pass_transmission_direct", "use_pass_transmission_indirect",
+                     "use_pass_transmission_color"),
+    "subsurface": ("use_pass_subsurface_direct", "use_pass_subsurface_indirect",
+                   "use_pass_subsurface_color"),
+    "emission": ("use_pass_emit",),
+    "emit": ("use_pass_emit",),
+    "shadow": ("use_pass_shadow",),
+    "ambient_occlusion": ("use_pass_ambient_occlusion",),
+    "ao": ("use_pass_ambient_occlusion",),
+    "environment": ("use_pass_environment",),
+    "material_index": ("use_pass_material_index",),
+    "object_index": ("use_pass_object_index",),
+    "position": ("use_pass_position",),
+    "cryptomatte_object": ("use_pass_cryptomatte_object",),
+    "cryptomatte_material": ("use_pass_cryptomatte_material",),
+    "cryptomatte_asset": ("use_pass_cryptomatte_asset",),
+}
+VOLUME_PASS_ATTRS = {
+    "volume": ("use_pass_volume_direct", "use_pass_volume_indirect",
+               "use_pass_volume_scatter", "use_pass_volume_transmit"),
+}
 
 # identifier -> candidates to try, in order.  Builds disagree (4.2+ reports
 # BLENDER_EEVEE_NEXT, 5.3 reports EEVEE in the enum), so aliases are explicit.
@@ -118,6 +151,36 @@ def _render_set(scene: Any, props: dict) -> dict:
         if key in props:
             setattr(scene, key, props[key])
             applied.append(key)
+    if "passes" in props:
+        passes = props["passes"]
+        if not isinstance(passes, (list, tuple)) or not passes:
+            raise CommandError("E_BAD_ARGS", "passes must be a non-empty list of pass names")
+        view_layer = bpy.context.view_layer
+        for name in passes:
+            key = str(name).strip().lower()
+            attrs = PASS_ATTRS.get(key) or VOLUME_PASS_ATTRS.get(key)
+            if attrs is None:
+                raise CommandError("E_BAD_ARGS",
+                                   f"unknown pass {name!r}; use {sorted(PASS_ATTRS)}")
+            if key in VOLUME_PASS_ATTRS:
+                target = getattr(view_layer, "cycles", view_layer)
+            else:
+                target = view_layer
+            found = [attr for attr in attrs if hasattr(target, attr)]
+            if not found:
+                raise CommandError("E_UNSUPPORTED", f"this Blender has no {attrs[0]}")
+            for attr in found:
+                setattr(target, attr, True)
+        applied.append("passes")
+    if "denoising" in props:
+        cycles = getattr(scene, "cycles", None)
+        if cycles is None or not hasattr(cycles, "use_denoising"):
+            raise CommandError("E_UNSUPPORTED", "this scene has no Cycles denoising setting")
+        cycles.use_denoising = bool(props["denoising"])
+        applied.append("denoising")
+    if "file_format" in props:
+        render.image_settings.file_format = str(props["file_format"])
+        applied.append("file_format")
     return {
         "scene": scene.name,
         "set": applied,
@@ -385,6 +448,9 @@ DOMAINS = {
                 "fps": Int,
                 "frame_start": Int,
                 "frame_end": Int,
+                "passes": Any_,
+                "denoising": Bool,
+                "file_format": Str,
             },
             "still": {"path": Str, "frame": Int},
             "animation": {"path": Str, "frame_start": Int, "frame_end": Int},

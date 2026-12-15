@@ -373,6 +373,33 @@ class _BmeshOps:
         mesh.edges = FakeBMLayerCollection([])
 
     @staticmethod
+    def join_triangles(mesh, faces=None, **kwargs):
+        faces = list(mesh.faces if faces is None else faces)
+        merged = []
+        used = set()
+        for index, face in enumerate(faces):
+            if index in used or len(face) != 3:
+                continue
+            for other_index in range(index + 1, len(faces)):
+                if other_index in used or len(faces[other_index]) != 3:
+                    continue
+                other = faces[other_index]
+                shared = [vertex for vertex in face if vertex in other]
+                if len(shared) == 2:
+                    third = next(vertex for vertex in other if vertex not in shared)
+                    merged.append(tuple(face) + (third,))
+                    used.add(index)
+                    used.add(other_index)
+                    break
+            else:
+                merged.append(tuple(face))
+        for index, face in enumerate(faces):
+            if index not in used and len(face) != 3:
+                merged.append(tuple(face))
+        mesh.faces = FakeBMLayerCollection(merged)
+        return {"faces": []}
+
+    @staticmethod
     def remove_doubles(mesh, verts=None, dist=0.0001, **kwargs):
         limit = float(dist) * float(dist)
         coordinates = [tuple(float(value) for value in vert) for vert in mesh.verts]
@@ -814,6 +841,55 @@ class FakeSkinVertexLayers(list):
     pass
 
 
+class FakeColorElement:
+    def __init__(self, color=(0.0, 0.0, 0.0, 1.0)):
+        self.color = [float(value) for value in color]
+        self.color_srgb = [float(value) for value in color]
+
+
+class FakeColorAttribute:
+    def __init__(self, name, data_type, domain, count):
+        self.name = name
+        self.data_type = data_type
+        self.domain = domain
+        self.data = [FakeColorElement() for _ in range(count)]
+
+
+class FakeColorAttributes:
+    def __init__(self, mesh):
+        self.mesh = mesh
+        self._items = []
+        self.active_color = None
+
+    def new(self, name, data_type, domain):
+        if domain == "POINT":
+            count = len(getattr(self.mesh, "vertices", []))
+        else:
+            count = sum(len(polygon.vertices) for polygon in getattr(self.mesh, "polygons", []))
+        attribute = FakeColorAttribute(name, data_type, domain, count)
+        self._items.append(attribute)
+        if self.active_color is None:
+            self.active_color = attribute
+        return attribute
+
+    def get(self, name):
+        for attribute in self._items:
+            if attribute.name == name:
+                return attribute
+        return None
+
+    def remove(self, attribute):
+        self._items.remove(attribute)
+        if self.active_color is attribute:
+            self.active_color = self._items[0] if self._items else None
+
+    def __iter__(self):
+        return iter(self._items)
+
+    def __len__(self):
+        return len(self._items)
+
+
 class FakeMesh:
     def __init__(self, name):
         self.name = name
@@ -822,6 +898,7 @@ class FakeMesh:
         self.polygons = []
         self.materials = FakeMaterialSlotList()
         self.skin_vertices = FakeSkinVertexLayers()
+        self.color_attributes = FakeColorAttributes(self)
         self.users = 1
         self.shape_keys = None
 
@@ -885,6 +962,19 @@ MODIFIER_ATTRS = {
     "SIMPLE_DEFORM": {"origin": None, "angle": 0.0, "deform_method": "TWIST",
                       "deform_axis": "X", "limits": [0.0, 1.0],
                       "use_relative": True},
+    "SOFT_BODY": {},
+    "CLOTH": {},
+    "COLLISION": {},
+    "FLUID": {},
+    "DATA_TRANSFER": {},
+    "VOLUME_TO_MESH": {},
+    "SURFACE_DEFORM": {},
+    "WIREFRAME": {},
+    "BUILD": {},
+    "CORRECTIVE_SMOOTH": {},
+    "LAPLACIANSMOOTH": {},
+    "LAPLACIANDEFORM": {},
+    "MULTIRES": {},
     "SKIN": {"branch_smoothing": 0.5, "use_smooth_shade": False,
              "use_x_symmetry": True, "use_y_symmetry": True,
              "use_z_symmetry": True},
@@ -1043,6 +1133,9 @@ class FakeNode:
 _NODE_RNA_TYPE = {
     "ShaderNodeBsdfPrincipled": "BSDF_PRINCIPLED",
     "ShaderNodeOutputMaterial": "OUTPUT_MATERIAL",
+    "ShaderNodeBackground": "BACKGROUND",
+    "ShaderNodeOutputWorld": "OUTPUT_WORLD",
+    "ShaderNodeTexEnvironment": "TEX_ENVIRONMENT",
 }
 
 # A few geometry node types with the sockets the domain tests address. This is
@@ -1286,6 +1379,11 @@ def _node_inputs(type_):
         }
     if type_ in ("OUTPUT_MATERIAL", "ShaderNodeOutputMaterial"):
         return {"Surface": FakeSocket("Surface"), "Volume": FakeSocket("Volume")}
+    if type_ in ("BACKGROUND", "ShaderNodeBackground"):
+        return {"Color": FakeSocket("Color", [0.05, 0.05, 0.05, 1.0]),
+                "Strength": FakeSocket("Strength", 1.0)}
+    if type_ in ("OUTPUT_WORLD", "ShaderNodeOutputWorld"):
+        return {"Surface": FakeSocket("Surface"), "Volume": FakeSocket("Volume")}
     if type_ in ("NodeGroupOutput", "CompositorNodeComposite"):
         return {"Image": FakeSocket("Image"), "Alpha": FakeSocket("Alpha"),
                 "Depth": FakeSocket("Depth")}
@@ -1300,6 +1398,10 @@ def _node_outputs(type_):
     if type_ == "CompositorNodeRLayers":
         return {"Image": FakeSocket("Image"), "Alpha": FakeSocket("Alpha"),
                 "Depth": FakeSocket("Depth")}
+    if type_ in ("BACKGROUND", "ShaderNodeBackground"):
+        return {"Background": FakeSocket("Background")}
+    if type_ in ("TEX_ENVIRONMENT", "ShaderNodeTexEnvironment"):
+        return {"Color": FakeSocket("Color"), "Alpha": FakeSocket("Alpha")}
     return {}
 
 
@@ -1309,6 +1411,13 @@ class FakeMaterial:
         self._use_nodes = False
         self.node_tree = None
         self.users = 1
+
+    def copy(self):
+        clone = FakeMaterial(self.name + ".001")
+        clone._use_nodes = self._use_nodes
+        clone.node_tree = self.node_tree
+        _DATA.materials._items.append(clone)
+        return clone
 
     @property
     def use_nodes(self):
@@ -1392,6 +1501,8 @@ class FakeObject:
         self.name = name
         if isinstance(data, FakeGreasePencil):
             self.type = "GREASEPENCIL"
+        elif isinstance(data, FakeCameraData):
+            self.type = "CAMERA"
         elif data is not None:
             self.type = "MESH"
         else:
@@ -1424,6 +1535,8 @@ class FakeObject:
         self.use_empty_image_alpha = False
         self.show_in_front = False
         self.color = [1.0, 1.0, 1.0, 1.0]
+        self.instance_type = "NONE"
+        self.instance_collection = None
         self._matrix_world = None
 
     @property
@@ -1639,7 +1752,9 @@ class FakeScene:
         self.render = FakeRenderSettings()
         self.camera = None
         self.eevee = types.SimpleNamespace(taa_render_samples=64)
-        self.cycles = types.SimpleNamespace(samples=128)
+        self.cycles = types.SimpleNamespace(samples=128, use_denoising=False)
+        self.view_settings = types.SimpleNamespace(view_transform="AgX", look="None",
+                                                   exposure=0.0, gamma=1.0)
         self.cursor = types.SimpleNamespace(
             location=[0.0, 0.0, 0.0],
             rotation_euler=Euler([0.0, 0.0, 0.0]),
@@ -2120,8 +2235,42 @@ class FakeCameraData:
         self.lens = 50.0
         self.sensor_width = 36.0
         self.sensor_height = 24.0
+        self.sensor_fit = "AUTO"
+        self.shift_x = 0.0
+        self.shift_y = 0.0
         self.clip_start = 0.1
         self.clip_end = 100.0
+        self.dof = types.SimpleNamespace(use_dof=False, focus_distance=10.0,
+                                         aperture_fstop=2.8)
+
+
+class FakeWorld:
+    def __init__(self, name):
+        self.name = name
+        self.color = [0.05, 0.05, 0.05]
+        self._use_nodes = False
+        self._node_tree = None
+
+    @property
+    def use_nodes(self):
+        return self._use_nodes
+
+    @use_nodes.setter
+    def use_nodes(self, value):
+        self._use_nodes = bool(value)
+        if self._use_nodes and self._node_tree is None:
+            self._node_tree = FakeNodeTree(self.name + " World", "ShaderNodeTree")
+            background = self._node_tree.nodes.new("ShaderNodeBackground")
+            output = self._node_tree.nodes.new("ShaderNodeOutputWorld")
+            self._node_tree.links.new(background.outputs["Background"], output.inputs["Surface"])
+
+    @property
+    def node_tree(self):
+        return self._node_tree
+
+    @node_tree.setter
+    def node_tree(self, value):
+        self._node_tree = value
 
 
 class FakeData:
@@ -2133,7 +2282,7 @@ class FakeData:
         self.materials = FakeNamedList(FakeMaterial)
         self.node_groups = FakeNamedList(FakeNodeGroup)
         self.collections = FakeNamedList(FakeCollection)
-        self.worlds = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
+        self.worlds = FakeNamedList(FakeWorld)
         self.texts = FakeNamedList(lambda name: types.SimpleNamespace(name=name))
         self.grease_pencils = FakeNamedList(FakeGreasePencil)
         self.workspaces = FakeNamedList(FakeWorkspace)
@@ -2156,7 +2305,26 @@ class FakeContext:
         self.window_manager = types.SimpleNamespace(windows=[])
         self.mode = "OBJECT"
         self.object = None
-        self.view_layer = types.SimpleNamespace(update=lambda: None, objects=None)
+        self.view_layer = types.SimpleNamespace(
+            update=lambda: None, objects=None,
+            use_pass_combined=False, use_pass_z=False, use_pass_mist=False,
+            use_pass_normal=False,
+            use_pass_diffuse_direct=False, use_pass_diffuse_indirect=False,
+            use_pass_diffuse_color=False,
+            use_pass_glossy_direct=False, use_pass_glossy_indirect=False,
+            use_pass_glossy_color=False,
+            use_pass_transmission_direct=False, use_pass_transmission_indirect=False,
+            use_pass_transmission_color=False,
+            use_pass_subsurface_direct=False, use_pass_subsurface_indirect=False,
+            use_pass_subsurface_color=False,
+            use_pass_emit=False, use_pass_shadow=False, use_pass_ambient_occlusion=False,
+            use_pass_environment=False, use_pass_material_index=False,
+            use_pass_object_index=False, use_pass_position=False,
+            use_pass_cryptomatte_object=False, use_pass_cryptomatte_material=False,
+            use_pass_cryptomatte_asset=False,
+            cycles=types.SimpleNamespace(
+                use_pass_volume_direct=False, use_pass_volume_indirect=False,
+                use_pass_volume_scatter=False, use_pass_volume_transmit=False))
         self.preferences = FakePreferences()
 
     def temp_override(self, **kwargs):
@@ -2250,6 +2418,11 @@ class FakeOps:
                                     ("filepath", "forward_axis", "up_axis"),
                                     _import_handler("stl")),
             stl_export=FakeOperator("stl_export", ("filepath",), _export_handler),
+            usd_import=FakeOperator("usd_import", ("filepath",), _import_handler("usd")),
+            usd_export=FakeOperator("usd_export", ("filepath",), _export_handler),
+            alembic_import=FakeOperator("alembic_import", ("filepath",),
+                                        _import_handler("alembic")),
+            alembic_export=FakeOperator("alembic_export", ("filepath",), _export_handler),
         )
         self.import_scene = types.SimpleNamespace(
             fbx=FakeOperator("fbx", ("filepath", "axis_forward", "axis_up"),
@@ -2272,9 +2445,18 @@ class FakeOps:
             addon_disable=FakeOperator("addon_disable", ("module",), self._addon_disable))
         self.sequencer = types.SimpleNamespace(
             split=FakeOperator("split", ("frame", "type"), lambda **kwargs: {"FINISHED"}))
+        self.mesh = types.SimpleNamespace(
+            customdata_custom_splitnormals_clear=FakeOperator(
+                "customdata_custom_splitnormals_clear", (), lambda **kwargs: {"FINISHED"}))
         self.object = types.SimpleNamespace(
             convert=FakeOperator("convert", ("target",), self._convert),
             mode_set=FakeOperator("mode_set", ("mode",), self._mode_set),
+            shade_auto_smooth=FakeOperator("shade_auto_smooth",
+                                           ("use_auto_smooth", "angle"),
+                                           self._shade_auto_smooth),
+            bake=FakeOperator("bake", ("type", "margin", "use_selected_to_active",
+                                       "cage_extrusion", "max_ray_distance", "pass_filter"),
+                              lambda **kwargs: {"FINISHED"}),
             join=FakeOperator("join", (), self._join),
             modifier_apply=FakeOperator("modifier_apply", ("modifier",),
                                         self._modifier_apply),
@@ -2285,6 +2467,13 @@ class FakeOps:
 
     def _save_userpref(self):
         self.save_userpref_calls += 1
+        return {"FINISHED"}
+
+    def _shade_auto_smooth(self, use_auto_smooth=True, angle=0.5235987755982988):
+        active = getattr(self.context.view_layer.objects, "active", None)
+        if active is None:
+            raise RuntimeError("poll failed: no active object")
+        active.modifiers.new("Smooth by Angle", "NODES")
         return {"FINISHED"}
 
     def _screenshot_area(self, filepath):
@@ -2494,6 +2683,10 @@ def install():
         Menu=type("Menu", (), {}),
         Panel=type("Panel", (), {}),
         Area=FakeAreaType,
+        GeometryNodeDistributePointsOnFaces=type("GeometryNodeDistributePointsOnFaces", (), {}),
+        GeometryNodeInstanceOnPoints=type("GeometryNodeInstanceOnPoints", (), {}),
+        GeometryNodeSetPosition=type("GeometryNodeSetPosition", (), {}),
+        ShaderNodeTexEnvironment=type("ShaderNodeTexEnvironment", (), {}),
     )
 
     scene = _DATA.scenes.new("Scene")

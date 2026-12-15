@@ -80,7 +80,7 @@ bkit 动词：`physics.rigidbody_world {enabled, gravity, substeps, time_scale}`
 
 ## 缺口与绕行
 
-- bkit 没有软体（soft body）专用动词；用 `bkit_exec` 或界面。
+- 软体用 `physics.soft_body {object, enabled}`。
 - 没有 cell fracture 专用动词；用 `bkit_exec` 或手工预切。
 - 没有刚体约束（RBCON）专用动词；用 `bkit_exec` 或界面。
 - 没有 Alembic/USD 缓存导出动词；用 `bkit_exec` 或界面。

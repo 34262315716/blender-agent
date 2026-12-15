@@ -127,6 +127,6 @@ COL_Project
 
 ## 缺口与绕行
 
-- bkit 没有「自动平滑」角度设置动词；用 `meshx.shade {smooth:true}` 或 `modifier.add {type:"WEIGHTED_NORMAL"}`。
-- 没有自定义法线清除动词；用 `bkit_exec` 或界面。
-- 没有集合实例动词；用 `object.duplicate {linked:true}` 或 `bkit_exec`。
+- 自动平滑用 `meshx.auto_smooth {angle}`。
+- 清除自定义法线用 `meshx.clear_custom_normals`。
+- 集合实例用 `object.instance {collection}`（对象须是 EMPTY）。

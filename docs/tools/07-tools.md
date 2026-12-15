@@ -162,17 +162,17 @@
 | --- | --- | --- |
 | `transform` | `set` / `snap` | `location` / `rotation_euler` / `scale`（vec3）/ `mode`(GRID/CURSOR/VERTEX/SURFACE) / `to` / `axis`(ALL/X/Y/Z) / `grid_size` / `space`(LOCAL/WORLD，默认 LOCAL) |
 | `modifier` | `add` / `set` / `remove` / `move` | `name` / `type` / `*`（任意修改器属性） |
-| `object` | `create` / `rename` / `delete` / `duplicate` / `empty_image` / `set_visible` / `set_display` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` / `empty_display_type`+`empty_display_size` |
+| `object` | `create` / `rename` / `delete` / `duplicate` / `instance` / `instance_clear` / `empty_image` / `set_visible` / `set_display` | `type` / `shape`(cube/plane/sphere/cylinder/empty) / `size` / `location` / `rotation` / `scale` / `collection` / `verts`+`faces`+`edges`（自定义网格） / `name` / `linked`（Alt+D 关联复制） / `path`+`depth`+`opacity`（参考图）/ `viewport` / `render` / `selectable` / `empty_display_type`+`empty_display_size` |
 | `mesh` | `extrude` / `bevel` / `inset` / `triangulate` / `spin` / `bisect` / `circle` / `transform` | `offset`(vec3) / `mode`(REGION/ALONG_NORMAL/INDIVIDUAL) / `width` / `segments` / `thickness` / `faces`(索引) / `edges`(索引) / `center`+`axis`+`steps`+`angle`（旋绕，angle 是度，steps ≤256）/ `plane_co`+`plane_no`+`clear_inner`+`clear_outer`（切分）/ `verts`+`radius`（圆环化）/ `matrix`+`center`+`falloff_radius`+`falloff_type`（衰减变换） |
-| `material` | `create` / `assign` / `clear` / `remove` | `color`(vec3) / `metallic` / `roughness` / `alpha` / `name` |
+| `material` | `create` / `duplicate` / `assign` / `clear` / `remove` | `color`(vec3) / `metallic` / `roughness` / `alpha` / `name` / `new_name`（复制） |
 | `constraint` | `add` / `set` / `remove` | `type` / `name` / `*` |
 | `light` | `create` / `set` / `remove` | `type`(SUN/POINT/SPOT/AREA) / `energy` / `color` / `location` |
-| `camera` | `create` / `set` / `remove` | `lens` / `location` / `rotation` / `active` |
-| `world` | `create` / `set` / `activate` / `remove` | `color` / `strength` |
-| `scene` | `set` / `cursor` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `random_colors`（视图随机色）/ `location`+`rotation`（游标） / `activate` / `force` |
+| `camera` | `create` / `set` / `remove` | `lens` / `location` / `rotation` / `active` / `sensor_width` / `sensor_fit`(AUTO/HORIZONTAL/VERTICAL) / `shift_x` / `shift_y` / `dof` / `focus_distance` / `aperture_fstop` |
+| `world` | `create` / `set` / `activate` / `remove` | `color` / `strength` / `hdri`（绝对路径，加载环境纹理） |
+| `scene` | `set` / `cursor` / `create` / `list` / `delete` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `random_colors`（视图随机色）/ `view_transform` / `look` / `exposure` / `gamma` / `file_format` / `location`+`rotation`（游标） / `activate` / `force` |
 | `node` | `add` / `link` / `set` / `remove` / `list` | `type` / `name` / `from_node` / `from_socket` / `to_node` / `to_socket`（可加 `*_node_type` 按类型定位，中文界面用得上） |
-| `animation` | `keyframe` / `list` / `delete` / `clear` | `data_path` / `frame` / `value`（5.3 的 layered action 已适配） |
-| `io` | `export` / `import` | `format`(obj/fbx/gltf/stl) / `path` / `axis_forward` / `axis_up` / `apply_rotation` |
+| `animation` | `keyframe` / `list` / `delete` / `clear` / `action_list` / `action_create` / `action_assign` / `driver_add` / `driver_remove` / `driver_list` / `loop_check` | `data_path` / `frame` / `value` / `interpolation`（CONSTANT/LINEAR/BEZIER 等）/ `name`（Action）/ `index` / `expression`（驱动） |
+| `io` | `export` / `import` | `format`(obj/fbx/gltf/stl/usd/alembic) / `path` / `axis_forward` / `axis_up` / `apply_rotation` / `options`（透传导出器参数）/ `objects`（只导出指定对象） |
 | `text` | `create` / `write` / `run` / `list` / `remove` | `code`（`run` 受 allow_exec 控制） |
 | `collection` | `create` / `assign` / `unlink` / `move` / `set_visible` / `list` / `delete` | `parent` / `object` / `objects`(名字数组) / `viewport` / `render` / `children` / `force` |
 | `file` | `save` / `save_as` / `new` / `quit` | `path`(绝对路径) / `copy` / `relative` / `overwrite` / `empty` / `discard_unsaved` |
@@ -180,7 +180,7 @@
 | `grease_pencil` | `create` / `add_layer` / `add_frame` / `set_stroke` / `list` / `to_mesh` | `object` / `layer` / `frame` / `points` / `radius` / `color`(vec4) / `cyclic` / `location` |
 | `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` |
 | `preferences` | `addon_enable` / `addon_disable` / `get` / `set` / `list_addons` / `theme` | `module` / `save` / `path`(点分) / `value` / `preset` |
-| `render` | `set` / `still` / `animation` / `status` / `cancel` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `film_transparent` / `fps` / `frame_start` / `frame_end` / `path` / `frame` |
+| `render` | `set` / `still` / `animation` / `status` / `cancel` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `film_transparent` / `fps` / `frame_start` / `frame_end` / `passes`（diffuse/glossy/normal/z/ao 等）/ `denoising` / `file_format` / `path` / `frame` |
 | `compositing` | `enable` / `create` / `node_add` / `node_link` / `node_set` / `node_remove` / `node_list` / `preview` | `enabled` / `name` / `replace` / `type` / `location` / `from_node` / `from_socket` / `to_node` / `to_socket` / `node_type` / `path` / `*` |
 | `stage` | `units` / `gravity` / `activate` / `list` / `frame` | `system` / `scale_length` / `length_unit` / `value` / `name` / `current` / `start` / `end` |
 
@@ -280,6 +280,20 @@
 - `python -m unittest discover -s tests -p "test_*.py"` —— `tests/test_geometry_plan.py`（纯逻辑）、`tests/test_domains.py`（`tests/fake_bpy.py` 假 bpy 跑真实 domain 代码）、`tests/test_render_compositing_stage.py`（render / compositing / stage）、`tests/test_protocol.py`。
 - `tests/blender_render_check.py` 要在真 Blender 里跑，覆盖真实渲染（still/animation）、合成节点组与场景单位/重力/帧。
 - `tests/blender_geometry_check.py` 要在真 Blender 里跑，覆盖 bmesh 拓扑操作与真实 importer（假 bpy 不覆盖）。
+
+
+## 能力补齐（2026-12-15）
+
+- **顶点色** `data.color_list` / `color_create {name, domain, data_type}` / `color_set {name, color, indices}` / `color_remove {name}`（CORNER/POINT，BYTE_COLOR/FLOAT_COLOR）。
+- **集合实例** `object.instance {collection}` / `object.instance_clear`（Blender 5.3 要求对象是 EMPTY）。
+- **法线工具** `meshx.auto_smooth {angle}` / `meshx.clear_custom_normals` / `meshx.quad {angle}`（三角面转四边面）。
+- **软体** `physics.soft_body {object, enabled}`。
+- **烘焙** `texture.bake {object, type, margin, use_selected_to_active, cage_extrusion, max_ray_distance, pass_filter}`。
+- **几何节点类型** `geometry_nodes.node_types {pattern}`。
+- **修改器类型** 新增 CLOTH、SOFT_BODY、DECIMATE、COLLISION、FLUID、DATA_TRANSFER、VOLUME_TO_MESH、SURFACE_DEFORM、WIREFRAME、BUILD、CORRECTIVE_SMOOTH、LAPLACIANSMOOTH、LAPLACIANDEFORM、MULTIRES。
+- **渲染** `render.set {passes, denoising, file_format}`；`scene.set {view_transform, look, exposure, gamma, file_format}`；`world.set {hdri}`；`camera.*` 传感器/移轴/景深。
+- **动画** `animation.keyframe {interpolation}`、Action 创建/指派/列表、驱动添加/移除/列表、循环检查。
+- **IO** `io.export/import` 支持 usd、alembic；`options` 透传参数；`objects` 只导出指定对象。
 
 ## 返回
 

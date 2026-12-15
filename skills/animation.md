@@ -102,7 +102,7 @@ bkit 动词：`animation.keyframe {data_path, frame, value}` / `animation.list {
 
 ## 缺口与绕行
 
-- bkit 没有 Graph Editor / NLA 动词；关键帧用 `animation.keyframe`，插值/手柄/NLA 需 `bkit_exec` 或 Blender 界面。
-- 没有动作（Action）创建/命名/下推动词；用 `bkit_exec` 或界面。
-- 没有驱动（driver）动词；用 `bkit_exec`。
-- 没有循环检测；用 `animation.list` 比对首尾帧。
+- 关键帧插值用 `animation.keyframe {interpolation}`；NLA 下推/手柄仍需 `bkit_exec` 或界面。
+- Action 用 `animation.action_create` / `action_assign` / `action_list`。
+- 驱动用 `animation.driver_add` / `driver_remove` / `driver_list`。
+- 循环检测用 `animation.loop_check {data_path}`。

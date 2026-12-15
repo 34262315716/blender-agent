@@ -68,7 +68,7 @@ class CatalogTest(RigTestCase):
     def test_physics_and_particle_verbs(self):
         self.assertEqual(sorted(domains.catalog("physics")["verbs"]),
                          ["bake", "bake_clear", "collision", "fluid", "force_field", "list",
-                          "rigidbody", "rigidbody_remove", "rigidbody_world"])
+                          "rigidbody", "rigidbody_remove", "rigidbody_world", "soft_body"])
         self.assertEqual(sorted(domains.catalog("particles")["verbs"]),
                          ["bake", "bake_clear", "create", "list", "remove", "set"])
 

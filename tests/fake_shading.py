@@ -426,7 +426,9 @@ def install():
     if not hasattr(object_ops, "mode_set"):
         object_ops.mode_set = fake_bpy.FakeOperator("mode_set", ("mode",), _mode_set)
     ops.mesh = types.SimpleNamespace(
-        select_all=fake_bpy.FakeOperator("select_all", ("action",), _mesh_select_all))
+        select_all=fake_bpy.FakeOperator("select_all", ("action",), _mesh_select_all),
+        customdata_custom_splitnormals_clear=fake_bpy.FakeOperator(
+            "customdata_custom_splitnormals_clear", (), lambda **kwargs: {"FINISHED"}))
     ops.uv = types.SimpleNamespace(
         smart_project=fake_bpy.FakeOperator(
             "smart_project", ("angle_limit", "island_margin", "correct_aspect"),

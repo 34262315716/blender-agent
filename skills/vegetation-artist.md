@@ -66,7 +66,7 @@ bkit 动词：`curve.create` / `curve.bevel` / `mesh.extrude` / `meshx.subdivide
 
 ## 缺口与绕行
 
-- bkit 没有顶点色绘制动词；用 `bkit_exec` 或界面。
+- 顶点色用 `data.color_create` / `data.color_set`（风动遮罩写进顶点色）。
 - 没有 impostor/Billboard 专用工具；用 `object.create {shape:"plane"}` + 贴图。
 - 没有植被散布专用动词；用 `geometry_nodes.*` 搭节点组。
 - 没有叶片图集打包动词；用 `uv.pack` + 外部工具。

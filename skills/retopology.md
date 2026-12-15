@@ -98,5 +98,5 @@ bkit 动词：`mesh.extrude` / `mesh.inset` / `mesh.loop_cut` / `meshx.loop_cut`
 
 - bkit 没有交互式重拓扑笔刷；用 `modifier.add {type:"REMESH"}` / `DECIMATE` 或 `bkit_exec`。
 - 没有 shrinkwrap 吸附/投影设置动词；用 `modifier.add {type:"SHRINKWRAP"}` 传属性或 `bkit_exec`。
-- 没有四边面转换专用动词；用 `mesh.triangulate` 反向或 `bkit_exec`。
+- 三角面转四边面用 `meshx.quad {angle}`。
 - 没有 Instant Meshes 集成；需外部工具。

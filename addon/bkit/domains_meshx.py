@@ -528,6 +528,61 @@ def _shade(obj: Any, props: dict) -> dict:
     return {"object": obj.name, "smooth": smooth, "faces": len(obj.data.polygons)}
 
 
+def _angle_prop(props: dict, default: float) -> float:
+    value = props.get("angle", default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise CommandError("E_BAD_ARGS", "angle must be a number")
+    if not 0.0 <= float(value) <= 180.0:
+        raise CommandError("E_BAD_ARGS", "angle must be between 0 and 180")
+    return float(value)
+
+
+def _auto_smooth(obj: Any, props: dict) -> dict:
+    angle = _angle_prop(props, 30.0)
+    _activate(obj)
+    try:
+        result = bpy.ops.object.shade_auto_smooth(use_auto_smooth=True,
+                                                  angle=math.radians(angle))
+    except (AttributeError, RuntimeError) as exc:
+        raise CommandError("E_UNSUPPORTED", f"shade_auto_smooth failed: {exc}") from exc
+    if "FINISHED" not in result:
+        raise CommandError("E_OPERATOR", f"shade_auto_smooth failed: {result}")
+    return {"object": obj.name, "angle": angle,
+            "modifiers": [modifier.name for modifier in obj.modifiers]}
+
+
+def _clear_custom_normals(obj: Any, props: dict) -> dict:
+    _activate(obj)
+    try:
+        result = bpy.ops.mesh.customdata_custom_splitnormals_clear()
+    except (AttributeError, RuntimeError) as exc:
+        raise CommandError("E_UNSUPPORTED",
+                           f"custom normals clear failed: {exc}") from exc
+    if "FINISHED" not in result:
+        return {"object": obj.name, "cleared": False,
+                "note": "no custom split normals to clear"}
+    return {"object": obj.name, "cleared": True}
+
+
+def _quad(obj: Any, props: dict) -> dict:
+    angle = _angle_prop(props, 40.0)
+    before = len(obj.data.polygons)
+    mesh = bmesh.new()
+    try:
+        mesh.from_mesh(obj.data)
+        triangles = [face for face in mesh.faces
+                     if (len(face.verts) if hasattr(face, "verts") else len(face)) == 3]
+        bmesh.ops.join_triangles(mesh, faces=triangles,
+                                 angle_face_threshold=math.radians(angle),
+                                 angle_shape_threshold=math.radians(angle))
+        mesh.to_mesh(obj.data)
+    finally:
+        mesh.free()
+    obj.data.update()
+    return {"object": obj.name, "faces_before": before,
+            "faces_after": len(obj.data.polygons)}
+
+
 def _loop_cut(obj: Any, props: dict) -> dict:
     """Insert one ring of edges along an axis, like Blender's loop cut.
 
@@ -751,6 +806,12 @@ def _meshx_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return _recalc_normals(obj, props)
     if verb == "shade":
         return _shade(obj, props)
+    if verb == "auto_smooth":
+        return _auto_smooth(obj, props)
+    if verb == "clear_custom_normals":
+        return _clear_custom_normals(obj, props)
+    if verb == "quad":
+        return _quad(obj, props)
     if verb == "loop_cut":
         return _loop_cut(obj, props)
     if verb == "set_origin":
@@ -775,6 +836,9 @@ DOMAINS: dict[str, dict] = {
             "merge_by_distance": {"distance": Float},
             "recalc_normals": {"flip": Bool},
             "shade": {"smooth": Bool},
+            "auto_smooth": {"angle": Float},
+            "clear_custom_normals": {},
+            "quad": {"angle": Float},
             "loop_cut": {"axis": Str, "at": Float},
             "set_origin": {"type": Str},
             "join": {"objects": Any_, "name": Str},

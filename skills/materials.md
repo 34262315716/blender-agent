@@ -101,7 +101,7 @@ bkit 动词：`material.create {color, metallic, roughness, alpha}` / `material.
 
 ## 缺口与绕行
 
-- bkit 没有材质复制/实例专用动词；用 `material.create` 新建或 `bkit_exec` 复制。
+- 材质复制用 `material.duplicate {new_name}`。
 - 没有程序化节点（Noise/ColorRamp/Bevel/AO）的专用动词；用 `node.add` 加节点、`node.link` 连线、`node.set` 设参数。
-- 没有顶点色绘制动词；用 `bkit_exec` 或界面。
+- 顶点色用 `data.color_list` / `data.color_create` / `data.color_set` / `data.color_remove`。
 - 没有材质库批量管理；用 `bkit_query` 查材质列表。

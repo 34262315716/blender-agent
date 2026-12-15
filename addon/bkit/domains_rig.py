@@ -893,6 +893,27 @@ def _physics_list(props: dict) -> dict:
     return payload
 
 
+def _soft_body(props: dict) -> dict:
+    name = props.get("object")
+    if not isinstance(name, str) or not name:
+        raise CommandError("E_BAD_ARGS", "soft_body needs an object")
+    obj = bpy.data.objects.get(name)
+    if obj is None:
+        raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+    enabled = props.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise CommandError("E_BAD_ARGS", "enabled must be a boolean")
+    existing = next((modifier for modifier in obj.modifiers
+                     if getattr(modifier, "type", None) == "SOFT_BODY"), None)
+    if enabled:
+        if existing is None:
+            existing = obj.modifiers.new("Softbody", "SOFT_BODY")
+        return {"object": obj.name, "modifier": existing.name, "enabled": True}
+    if existing is not None:
+        obj.modifiers.remove(existing)
+    return {"object": obj.name, "enabled": False}
+
+
 def _physics_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "rigidbody_world":
         return _world(props)
@@ -912,6 +933,8 @@ def _physics_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return _physics_bake(props, free=True)
     if verb == "list":
         return _physics_list(props)
+    if verb == "soft_body":
+        return _soft_body(props)
     raise CommandError("E_BAD_ARGS", f"unsupported physics verb {verb!r}")
 
 
@@ -1165,6 +1188,11 @@ def _physics_precheck(target: str, verb: str, props: dict) -> None:
             raise CommandError("E_BAD_ARGS", f"unsupported fluid type {kind!r}")
         if "settings" in props and not isinstance(props["settings"], dict):
             raise CommandError("E_BAD_ARGS", "settings must be an object")
+    if verb == "soft_body":
+        if not isinstance(props.get("object"), str) or not props["object"]:
+            raise CommandError("E_BAD_ARGS", "soft_body needs an object")
+        if "enabled" in props and not isinstance(props["enabled"], bool):
+            raise CommandError("E_BAD_ARGS", "enabled must be a boolean")
     if verb in ("bake", "bake_clear"):
         scope = str(props.get("scope", "rigidbody")).lower()
         if scope not in BAKE_SCOPES:
@@ -1235,10 +1263,12 @@ DOMAINS: dict[str, dict] = {
             "bake": {"scope": Str, "object": Str, "frame_start": Int, "frame_end": Int},
             "bake_clear": {"scope": Str, "object": Str},
             "list": {"limit": Int},
+            "soft_body": {"object": Str, "enabled": Bool},
         },
         "target_kind": "scene",
         "no_target_verbs": ("rigidbody_world", "rigidbody", "rigidbody_remove", "collision",
-                            "force_field", "fluid", "bake", "bake_clear", "list"),
+                            "force_field", "fluid", "bake", "bake_clear", "list",
+                            "soft_body"),
         "precheck": _physics_precheck,
         "apply": _physics_apply,
     },

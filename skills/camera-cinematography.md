@@ -82,7 +82,7 @@ bkit 动词：`camera.create {lens, location, rotation}` / `camera.set {lens, lo
 
 ## 缺口与绕行
 
-- bkit 的 `camera.create` 只接受 `lens`、`location`、`rotation`；景深 F 值/对焦距离需 `bkit_exec` 或界面。
+- 相机支持 `lens`、`sensor_width`、`sensor_fit`、`shift_x`、`shift_y`、`dof`、`focus_distance`、`aperture_fstop`。
 - 没有相机目标约束（Track To）专用动词；用 `constraint.add` 或 `bkit_exec`。
-- 没有相机传感器/画幅参数动词；用 `bkit_exec` 或界面。
+- 传感器/画幅用 `camera.set {sensor_width, sensor_fit}`；移轴用 `shift_x`/`shift_y`。
 - 没有手持噪波修改器动词；用 `bkit_exec` 或界面。

@@ -124,5 +124,5 @@ ARM_Character
 
 - bkit 没有交互式权重绘制；用 `armature.bind {type:"AUTO"}` 自动权重，再用 `data.vgroup_assign` 调整，精细权重需 `bkit_exec` 或手工。
 - 没有 IK/FK 切换和 pole target 专用动词；用 `constraint.add {type:"IK",...}` 加约束，属性通过 `*` 传入。
-- 没有驱动（driver）动词；用 `bkit_exec` 或 Blender 界面。
+- 驱动用 `animation.driver_add` / `driver_remove` / `driver_list`。
 - 没有形变测试的专用姿势库；用 `armature.pose_bone` 摆姿势后 `bkit_see` 出图。

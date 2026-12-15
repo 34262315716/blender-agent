@@ -108,7 +108,7 @@ class CatalogTest(ShadingCase):
 
     def test_texture_and_shading_verbs(self):
         self.assertEqual(sorted(domains.catalog("texture")["verbs"]),
-                         ["create", "list", "load_image", "pack", "remove", "set",
+                         ["bake", "create", "list", "load_image", "pack", "remove", "set",
                           "unpack"])
         self.assertEqual(sorted(domains.catalog("shading")["verbs"]),
                          ["auto_uv", "material_slots", "principled_set",

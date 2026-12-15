@@ -128,7 +128,7 @@ tools: bkit_query bkit_edit bkit_verify bkit_see
 
 ## 缺口与绕行
 
-- bkit 没有集合实例（collection instance）专用动词；用 `object.duplicate {linked:true}` 或 `bkit_exec`。
+- 集合实例用 `object.instance {collection}`（对象须是 EMPTY）+ `object.instance_clear`。
 - 没有几何节点散布的专用动词；用 `geometry_nodes.*` 搭节点组。
 - 没有场景 polycount 统计专用动词；用 `bkit_query what=geometry` 逐对象读。
 - 没有 trim sheet 工具；用 `uv.project_from_view` / `uv.transform` 手工排。

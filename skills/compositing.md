@@ -75,7 +75,7 @@ Combined
 
 ## 缺口与绕行
 
-- bkit 没有渲染通道开关专用动词；用 `bkit_exec` 或界面。
+- 渲染通道用 `render.set {passes: [...]}` 开启。
 - 没有多层 EXR 输出动词；用 `bkit_exec` 或界面。
 - 没有调色/眩光节点参数的完整 schema；用 `compositing.node_set` 的 `*` 传属性。
 - 没有 viewer 输出动词；用 `compositing.preview` 或 `bkit_see`。

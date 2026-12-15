@@ -109,7 +109,7 @@ bkit 动词：`texture.create {type, name}` / `texture.load_image {path, name}` 
 
 ## 缺口与绕行
 
-- bkit 没有烘焙（bake）动词；用 `bkit_exec` 或 Blender 界面做烘焙。
-- 没有 cage/射线距离设置动词；用 `bkit_exec` 或界面。
+- 烘焙用 `texture.bake {object, type, margin, use_selected_to_active, cage_extrusion, max_ray_distance, pass_filter}`。
+- cage/射线距离用 `texture.bake` 的 `cage_extrusion`、`max_ray_distance`、`use_selected_to_active`。
 - 没有贴图图集打包动词；用 `uv.pack` 做 UV 打包，贴图合成需外部工具。
 - 没有 ORM 打包动词；用外部工具或 `bkit_exec`。

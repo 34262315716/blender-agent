@@ -1,5 +1,19 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 能力补齐（技能卡缺口反推）
+
+- io：`export` / `import` 支持 `usd`、`alembic`；`options` 透传导出器参数；`objects` 只导出指定对象。
+- world：`world.set {hdri}` 加载环境纹理并连到 Background。
+- scene：`view_transform` / `look` / `exposure` / `gamma` / `file_format`；render：`passes` / `denoising` / `file_format`（passes 按 5.3 的 direct/indirect/color 展开）。
+- camera：`sensor_width` / `sensor_fit` / `shift_x` / `shift_y` / `dof` / `focus_distance` / `aperture_fstop`。
+- animation：`keyframe {interpolation}`、`action_create` / `action_assign` / `action_list`、`driver_add` / `driver_remove` / `driver_list`、`loop_check`。
+- data：`color_list` / `color_create` / `color_set` / `color_remove`（顶点色）。
+- material：`duplicate {new_name}`；object：`instance {collection}` / `instance_clear`（EMPTY 对象）。
+- meshx：`auto_smooth {angle}`、`clear_custom_normals`、`quad {angle}`；physics：`soft_body {object, enabled}`。
+- texture：`bake {object, type, margin, use_selected_to_active, cage_extrusion, max_ray_distance, pass_filter}`。
+- geometry_nodes：`node_types {pattern}`；modifier 类型新增 CLOTH、SOFT_BODY、DECIMATE、COLLISION、FLUID、DATA_TRANSFER、VOLUME_TO_MESH、SURFACE_DEFORM、WIREFRAME、BUILD、CORRECTIVE_SMOOTH、LAPLACIANSMOOTH、LAPLACIANDEFORM、MULTIRES。
+- 动词 249 → 269；单测 748 项通过（新增 14 项 `tests/test_new_capabilities.py`）；真机 `tests/blender_new_capabilities_check.py` 在 Blender 5.3.0 通过。
+
 ## 未发布 · 2026-12-15 · 适配 arjun988/blender-skills 其余技能卡
 
 - 新增 38 张技术卡（翻译成 bkit 动词）：blender-director、blender-modeler、sculpting、rigging、animation、geometry-nodes、procedural-modeling、retopology、uv-workflow、texture-workflow、materials、lookdev、lighting、rendering、camera-cinematography、compositing、export-pipeline、asset-optimization、lod-pipeline、collision-proxy、character-artist、creature-artist、prop-artist、environment-artist、vehicle-artist、vegetation-artist、archviz、qa-review、scene-assembly、set-dressing、character-archetypes、physics-sim、cloth-sim、vfx-fx、hair-groom、unity-export、unreal-export、godot-export。

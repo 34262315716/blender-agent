@@ -300,6 +300,12 @@ def _geometry_nodes_apply(target: str, obj: Any, verb: str, props: dict) -> dict
         tree.nodes.remove(node)
         return {"group": tree.name, "removed": removed}
 
+    if verb == "node_types":
+        pattern = str(props.get("pattern", "")).lower()
+        names = sorted(name for name in dir(bpy.types)
+                       if name.startswith("GeometryNode") and pattern in name.lower())
+        return {"node_types": names, "count": len(names)}
+
     if verb == "list":
         name = str(props.get("group") or target or "")
         if not name:
@@ -429,6 +435,7 @@ DOMAINS: dict[str, dict] = {
                      "to_node": Str, "to_socket": Str},
             "set_node": {"group": Str, "name": Str, "*": Any_},
             "remove_node": {"group": Str, "name": Str},
+            "node_types": {"pattern": Str},
             "list": {"group": Str},
             "assign": {"object": Str, "group": Str, "name": Str},
             "apply": {"object": Str, "modifier": Str},
@@ -438,8 +445,8 @@ DOMAINS: dict[str, dict] = {
         # Every verb can be addressed either by target or by the group/object
         # prop in its schema, so no verb requires a non-empty target.
         "no_target_verbs": ("create_group", "add_interface", "add_node", "link",
-                            "set_node", "remove_node", "list", "assign", "apply",
-                            "delete_group"),
+                            "set_node", "remove_node", "node_types", "list", "assign",
+                            "apply", "delete_group"),
         "apply": _geometry_nodes_apply,
     },
 }

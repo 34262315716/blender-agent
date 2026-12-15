@@ -109,7 +109,7 @@ bkit 动词：`light.create {type, energy, color, location}` / `light.set {energ
 
 ## 缺口与绕行
 
-- 没有 HDRI 环境纹理专用动词；用 `world.set {color, strength}` 做纯色环境，HDRI 需 `bkit_exec` 或界面。
+- HDRI 用 `world.set {hdri: "绝对路径"}` 加载环境纹理并连到 Background；纯色环境用 `world.set {color, strength}`。
 - 没有体积雾（Volume Scatter）专用动词；需 `bkit_exec` 或界面。
 - 没有灯光闪烁噪波修改器；需 `bkit_exec` 或界面。
 - 灯光集合用 `collection.create` / `collection.assign` 组织。

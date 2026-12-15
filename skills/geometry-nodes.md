@@ -91,6 +91,6 @@ Ico Sphere → Displace (noise) → Decimate → Instance Scatter
 ## 缺口与绕行
 
 - bkit 的 `geometry_nodes.add_node` 用节点类型标识符，参数通过 `set_node` 的 `*` 传；具体节点类型和输入名需查 Blender 或 `bkit_exec`。
-- 没有节点搜索/自动补全；先 `geometry_nodes.list` 看现有节点。
+- 节点类型列表用 `geometry_nodes.node_types {pattern}`；现有节点用 `geometry_nodes.list`。
 - 没有散布/实例化的专用动词；用节点组实现。
 - 没有几何节点烘焙的专用动词；用 `geometry_nodes.apply`。

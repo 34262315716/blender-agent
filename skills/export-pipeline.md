@@ -141,7 +141,7 @@ Armature: ON (if rigged)
 
 ## 缺口与绕行
 
-- bkit 的 `io.export` 只支持 `fbx`、`gltf`、`obj`、`stl`；USD/Alembic 需 `bkit_exec` 或界面。
-- 没有 FBX 导出选项（Apply Scalings、Forward/Up 等）的专用参数；用 `bkit_exec` 调 `bpy.ops.export_scene.fbx` 或界面。
+- `io.export` 支持 `obj`、`fbx`、`gltf`、`stl`、`usd`、`alembic`；`options` 透传导出器参数，`objects` 只导出指定对象。
+- FBX 选项用 `io.export {options: {...}}` 透传（如 `apply_scale_options`、`axis_forward`、`axis_up`）。
 - 没有引擎导入验证；需要目标引擎实际导入。
 - 没有批量导出集合的专用动词；用 `collection.assign` 组织后逐个导出。
