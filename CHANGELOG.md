@@ -1,5 +1,10 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · mesh.knife 连续切割
+
+- 新增 `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（`points`）或多条直线（`lines`）切割；起止点可以是面内/边上的任意点，不限于面顶点；每段只切线段真正穿过的共面面片（2D 线段-多边形相交判定），每段用垂直于面平面的平面切。
+- 真机 `tests/blender_edit_mode_check.py` 增加 knife 测试（折线 2 段 → 3 面，多条直线，离面点报 E_BAD_ARGS）。
+
 ## 未发布 · 2026-12-15 · 编辑模式支持与视口预览
 
 - `mesh.*` / `meshx.*` 与 `vertices` / `faces` / `geometry` / `mesh_quality` / 拓扑查询支持 EDIT 模式：新增 `bkit/mesh_util.py`（`edit_bmesh` / `counts` / `read_mesh`），编辑模式下用 `bmesh.from_edit_mesh` / `update_edit_mesh` 读写，查询用临时快照；不再要求先退出编辑模式。

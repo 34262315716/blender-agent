@@ -73,6 +73,7 @@ COL_Project
 | 内插 | 面板线、边框 | `mesh.inset` |
 | 环切 | 加分辨率 | `mesh.loop_cut` / `meshx.loop_cut` |
 | 切割 | 自定义切线 | `mesh.bisect` / `mesh.free_cut` |
+| 连续切割 | 平面上的连续折线 / 多条直线切缝 | `mesh.knife` |
 | 按距离合并 | 清理重复点 | `meshx.merge_by_distance` |
 | 重算法线 | 修着色问题 | `meshx.recalc_normals` |
 

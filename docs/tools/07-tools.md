@@ -294,6 +294,7 @@
 - **渲染** `render.set {passes, denoising, file_format}`；`scene.set {view_transform, look, exposure, gamma, file_format}`；`world.set {hdri}`；`camera.*` 传感器/移轴/景深。
 - **动画** `animation.keyframe {interpolation}`、Action 创建/指派/列表、驱动添加/移除/列表、循环检查。
 - **IO** `io.export/import` 支持 usd、alembic；`options` 透传参数；`objects` 只导出指定对象。
+- **连续切割** `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（或一组直线）切割，起止点可以是面内/边上的任意点，不限于面顶点；每段只切线段真正穿过的共面面片。
 - **编辑模式**：`mesh.*` / `meshx.*` 与 `vertices` / `faces` / `geometry` / `mesh_quality` / 拓扑查询在 OBJECT 和 EDIT 模式下都能用（编辑模式用 `bmesh.from_edit_mesh` / `update_edit_mesh` 和临时快照，不再要求先退出编辑模式）；`bkit_see viewport=true` 直接截当前 3D 视口（GUI Blender，`area` 默认 VIEW_3D）。
 - **笔刷与权重** `sculpt.brush {brush, center, radius, strength, falloff}`、`sculpt.stroke {brush, points, ...}`（命名笔刷）；`data.weight_brush {name, center, radius, weight, strength, falloff}`、`data.weight_smooth`、`data.weight_normalize`、`data.weight_clean`、`data.weight_limit_total`。
 

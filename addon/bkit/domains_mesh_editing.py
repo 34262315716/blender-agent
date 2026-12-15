@@ -47,6 +47,7 @@ VERBS: dict[str, dict] = {
                "clear_outer": Bool},
     "free_cut": {"face": Int, "start_vert": Int, "end_vert": Int,
                  "points": Any_},
+    "knife": {"face": Int, "points": Any_, "lines": Any_},
     "slide": {"edge": Int, "verts": Any_, "factor": Float},
     "circle": {"verts": Any_, "radius": Float},
     "transform": {"verts": Any_, "matrix": Any_, "center": Vec3,
@@ -1652,6 +1653,154 @@ def _free_cut(obj: Any, props: dict) -> dict:
             "after": _counts(obj.data)}
 
 
+def _segment_hits_polygon(a: tuple, b: tuple, polygon: list) -> bool:
+    """True when the 2D segment a-b touches or crosses the polygon."""
+    def cross(o, p, q):
+        return (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0])
+
+    def on_segment(o, p, q):
+        return (min(o[0], p[0]) - 1e-9 <= q[0] <= max(o[0], p[0]) + 1e-9
+                and min(o[1], p[1]) - 1e-9 <= q[1] <= max(o[1], p[1]) + 1e-9)
+
+    def intersects(p1, p2, p3, p4):
+        d1 = cross(p3, p4, p1)
+        d2 = cross(p3, p4, p2)
+        d3 = cross(p1, p2, p3)
+        d4 = cross(p1, p2, p4)
+        if ((d1 > 0 and d2 < 0) or (d1 < 0 and d2 > 0)) and \
+                ((d3 > 0 and d4 < 0) or (d3 < 0 and d4 > 0)):
+            return True
+        if abs(d1) <= 1e-12 and on_segment(p3, p4, p1):
+            return True
+        if abs(d2) <= 1e-12 and on_segment(p3, p4, p2):
+            return True
+        if abs(d3) <= 1e-12 and on_segment(p1, p2, p3):
+            return True
+        if abs(d4) <= 1e-12 and on_segment(p1, p2, p4):
+            return True
+        return False
+
+    def inside(point, poly):
+        result = False
+        count = len(poly)
+        for index in range(count):
+            x1, y1 = poly[index]
+            x2, y2 = poly[(index + 1) % count]
+            if (y1 > point[1]) != (y2 > point[1]):
+                x = (x2 - x1) * (point[1] - y1) / (y2 - y1) + x1
+                if point[0] < x:
+                    result = not result
+        return result
+
+    if inside(a, polygon) or inside(b, polygon):
+        return True
+    count = len(polygon)
+    for index in range(count):
+        if intersects(a, b, polygon[index], polygon[(index + 1) % count]):
+            return True
+    return False
+
+
+def _knife(obj: Any, props: dict) -> dict:
+    """Cut a planar region along continuous polylines (scripted knife).
+
+    Each segment of a polyline becomes a plane cut perpendicular to the selected
+    face plane, restricted to faces coplanar with the selected face. This is the
+    continuous multi-segment cut a person makes with the Knife tool on a flat
+    surface (floor boards, slabs, panels).
+    """
+    mesh = _mesh(obj)
+    face_index = props.get("face")
+    if isinstance(face_index, bool) or not isinstance(face_index, int) or face_index < 0:
+        raise CommandError("E_BAD_ARGS", "face must be a non-negative face index")
+    lines = props.get("lines")
+    points = props.get("points")
+    if lines is None and points is None:
+        raise CommandError("E_BAD_ARGS", "knife needs points or lines")
+    if lines is not None and points is not None:
+        raise CommandError("E_BAD_ARGS", "pass either points or lines, not both")
+    if lines is None:
+        lines = [points]
+    if not isinstance(lines, list) or not lines:
+        raise CommandError("E_BAD_ARGS", "lines must be a non-empty list of polylines")
+    parsed: list[list[Any]] = []
+    for line_index, line in enumerate(lines):
+        if not isinstance(line, list) or len(line) < 2:
+            raise CommandError("E_BAD_ARGS",
+                               f"lines[{line_index}] needs at least two points")
+        if len(line) > 128:
+            raise CommandError("E_BAD_ARGS", f"lines[{line_index}] has too many points")
+        parsed_line = []
+        for point_index, raw in enumerate(line):
+            if (not isinstance(raw, (list, tuple)) or len(raw) != 3
+                    or any(isinstance(value, bool) or not isinstance(value, (int, float))
+                           or not math.isfinite(value) for value in raw)):
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    f"lines[{line_index}][{point_index}] must be three finite numbers")
+            parsed_line.append(Vector(raw))
+        parsed.append(parsed_line)
+
+    before = _counts(mesh)
+    cuts = 0
+    with _bmesh(obj) as bm:
+        bm.faces.ensure_lookup_table()
+        if face_index >= len(bm.faces):
+            raise CommandError("E_BAD_ARGS", f"face {face_index} is out of range")
+        face = bm.faces[face_index]
+        if face.normal.length_squared <= 1e-20:
+            raise CommandError("E_BAD_ARGS", "selected face has no valid plane")
+        origin = face.verts[0].co.copy()
+        normal = face.normal.normalized()
+        for line_index, line in enumerate(parsed):
+            for point_index, point in enumerate(line):
+                if abs((point - origin).dot(normal)) > 1e-4:
+                    raise CommandError(
+                        "E_BAD_ARGS",
+                        f"lines[{line_index}][{point_index}] is outside the face plane")
+        for line in parsed:
+            for first, second in zip(line, line[1:]):
+                direction = second - first
+                if direction.length <= 1e-9:
+                    continue
+                cut_normal = normal.cross(direction)
+                if cut_normal.length <= 1e-9:
+                    raise CommandError("E_BAD_ARGS", "cut segment is degenerate")
+                cut_normal.normalize()
+                bm.normal_update()
+                unit = direction / direction.length
+                length = direction.length
+                side = normal.cross(unit)
+                region = []
+                for candidate in bm.faces:
+                    if abs(candidate.normal.dot(normal)) <= 0.9999:
+                        continue
+                    if abs((candidate.calc_center_median() - origin).dot(normal)) >= 1e-4:
+                        continue
+                    polygon = []
+                    for vertex in candidate.verts:
+                        delta = vertex.co - first
+                        polygon.append((delta.dot(unit), delta.dot(side)))
+                    if _segment_hits_polygon((0.0, 0.0), (length, 0.0), polygon):
+                        region.append(candidate)
+                if not region:
+                    raise CommandError("E_NOT_FOUND", "no coplanar faces to cut")
+                geom = []
+                seen = set()
+                for candidate in region:
+                    for item in [candidate] + list(candidate.verts) + list(candidate.edges):
+                        if item not in seen:
+                            seen.add(item)
+                            geom.append(item)
+                bmesh.ops.bisect_plane(bm, geom=geom, plane_co=first,
+                                       plane_no=cut_normal, clear_inner=False,
+                                       clear_outer=False)
+                cuts += 1
+    return {"object": _mesh_name(obj), "face": face_index, "lines": len(parsed),
+            "cuts": cuts, "before": before, "after": _counts(mesh),
+            "note": "cuts apply to faces coplanar with the selected face"}
+
+
 def _slide(obj: Any, props: dict) -> dict:
     """Move one endpoint vertex along a specified edge by a 0..1 factor."""
     edge_index = props.get("edge")
@@ -1823,6 +1972,7 @@ _HANDLERS = {
     "bridge": _bridge,
     "bisect": _bisect,
     "free_cut": _free_cut,
+    "knife": _knife,
     "slide": _slide,
     "circle": _circle,
     "transform": _transform,

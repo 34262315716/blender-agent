@@ -96,7 +96,31 @@ bpy.ops.object.mode_set(mode="OBJECT")
 assert cube.data.is_editmode is False
 print("EDIT_MODE_OK 5.3")
 
-# 7. viewport preview: headless has no window -> clean error; GUI returns a PNG
+# 7. continuous knife cut on a planar face (arbitrary points, multi-segment)
+plane_mesh = bpy.data.meshes.new("KnifePlaneMesh")
+plane_mesh.from_pydata([(-2, -2, 0), (2, -2, 0), (2, 2, 0), (-2, 2, 0)], [], [(0, 1, 2, 3)])
+plane_mesh.update()
+plane = bpy.data.objects.new("KnifePlane", plane_mesh)
+bpy.context.scene.collection.objects.link(plane)
+bpy.context.view_layer.objects.active = plane
+plane.select_set(True)
+bpy.ops.object.mode_set(mode="EDIT")
+result = edit("KnifePlane", "mesh", "knife",
+              {"face": 0, "points": [[-2, 0, 0], [0, 0.5, 0], [2, 0, 0]]})
+assert result["cuts"] == 2 and result["after"]["faces"] == 3, result
+result = edit("KnifePlane", "mesh", "knife",
+              {"face": 0, "lines": [[[-2, -1, 0], [2, -1, 0]], [[-2, 1, 0], [2, 1, 0]]]})
+assert result["cuts"] == 2 and result["after"]["faces"] > 3, result
+try:
+    edit("KnifePlane", "mesh", "knife",
+         {"face": 0, "points": [[-2, 0, 1], [2, 0, 1]]})
+    raise AssertionError("off-plane knife should fail")
+except CommandError as exc:
+    assert exc.code == "E_BAD_ARGS", exc.code
+bpy.ops.object.mode_set(mode="OBJECT")
+print("KNIFE_OK")
+
+# 8. viewport preview: headless has no window -> clean error; GUI returns a PNG
 try:
     commands.cmd_see({"viewport": True, "width": 64, "height": 64})
     print("VIEWPORT_OK")
