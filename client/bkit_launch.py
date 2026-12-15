@@ -80,6 +80,7 @@ def launch(
     before = {row.get("pid") for row in _instances.load_rows()}
     process = subprocess.Popen(command, env={**os.environ, "BKIT_LAUNCH_PORT": str(port)})
     deadline = time.monotonic() + wait
+    exited_at = None
     while time.monotonic() < deadline:
         rows = _instances.load_rows()
         # With blender-launcher.exe the bridge belongs to the child blender.exe
@@ -93,8 +94,13 @@ def launch(
             if pong and pong.get("pid") == candidate.get("pid"):
                 return process, (f"listen on {actual} after "
                                  f"{wait - (deadline - time.monotonic()):.1f}s")
+        # blender-launcher.exe may hand off to blender.exe and exit at once;
+        # keep watching for the child bridge for a short grace period.
         if process.poll() is not None:
-            return process, f"Blender exited before answering (code {process.returncode})"
+            if exited_at is None:
+                exited_at = time.monotonic()
+            elif time.monotonic() - exited_at > 5.0:
+                return process, f"Blender exited before answering (code {process.returncode})"
         time.sleep(0.5)
     return process, f"no answer from pid {process.pid} within {wait:.0f}s"
 
