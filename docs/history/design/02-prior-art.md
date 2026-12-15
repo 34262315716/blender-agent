@@ -1,12 +1,16 @@
 # 02 · 现有方案横向对比
 
-> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../11-milestone-2026-12-14.md)。
 
 > 调研对象：dsh-blender-plugin v3.0.6（含本地 fork 3.0.6-geo.1）、InfHeartOS 1.0.14、Blender Lab 官方 MCP（lab/blender_mcp）、社区 blender-mcp / mcp-for-blender。
 > 方法：只读源码 + 版本元数据 + 公开文档；不改任何被调研仓库、不装插件、不重启 Blender。
 > 日期：2026-12-01。
 
 ---
+
+## 实现对照（2026-12-15）
+
+实际采用单进程 addon + 回环 socket + 客户端 MCP 转发（`client/bkit_mcp.py`）的形态，不采用外部方案所述的 MCP 或脚本路线；命令面按对象模型组织（41 域 249 动词，13 个 MCP 工具），外部包只取美术方案类内容。当前实现见 [07-tools.md](../../tools/07-tools.md)。
 
 ## 0. 结论摘要
 

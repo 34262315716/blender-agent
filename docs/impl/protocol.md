@@ -1,0 +1,62 @@
+# 协议与执行（当前实现）
+
+> 2026-12-15 更新。本文写当前实现；设计稿见 [03-protocol.md](../history/design/03-protocol.md)。
+
+## 架构
+
+- MCP 客户端（DSH 等）→ `client/bkit_mcp.py`（stdio MCP server，转发到回环 socket）→ Blender 内 addon 的 socket server（子线程解析）→ `executor` 主线程队列（timer 泵）→ `commands` 分发 → `domains*` 执行。
+- 一个请求 = 一个对象 × 一个动词；批量走 `bkit_txn`。
+- 主线程唯一：所有 bpy 操作在主线程执行；socket 线程只解析与排队。
+
+## 帧格式
+
+- 4 字节大端长度 + UTF-8 JSON。
+- 请求 `{"id": str, "cmd": str, "args": object}`；响应 `{"id": str, "ok": bool, "result": any, "error": {...}}`。
+- 单帧上限 8 MiB（`MAX_FRAME`）；一请求一帧，无流式/分块。
+
+## 连接与鉴权
+
+- 默认监听 `127.0.0.1:9878`；端口被占用时自动顺延（9879、9880…）。
+- 一连接一客户端；可选 token（偏好里设置，默认空表示接受本地客户端）；token 不匹配返回 `E_AUTH`。
+- 执行超时默认 30 s；超时后结果保留 600 s、最多 256 条、总 16 MiB、单条 2 MiB；`bkit_result` 按 `request_id` 读回。
+
+## 命令与工具
+
+- addon 注册命令：`sys.ping`、`bkit_catalog`、`bkit_query`、`bkit_edit`、`bkit_txn`、`bkit_verify`、`bkit_see`、`bkit_exec`、`scene.list`、`object.get`、`object.set`。
+- MCP 工具（13 个）：`bkit_catalog`、`bkit_query`、`bkit_edit`、`bkit_txn`、`bkit_verify`、`bkit_see`、`bkit_content`、`bkit_skill`、`bkit_exec`、`bkit_instances`、`bkit_result`、`bkit_launch`、`bkit_use`。
+- 域与动词：41 个域、249 个动词，定义在 `addon/bkit/domains*.py` 的 `DOMAINS` 表；每个动词声明属性类型，`validate` 在写入前校验。
+- 目录：`bkit_catalog` 返回域/动词/参数（类型、说明、默认、枚举、示例）；`catalog_help.py` 为全部 249 个动词提供参数说明与示例。
+- 查询：`bkit_query` 支持 `scene.list`、`object.get`、`bounds`、`modifiers`、`geometry`、`faces`、`edges`、`vertices`、`neighbors`、`loops`、`connected`、`path`、`mesh_quality`、`uv_quality`、`surface_relation` 等；批量 `queries` 最多 32 条。
+
+## 多实例与启动
+
+- 每个 Blender 进程一个端口，注册表在 `%LOCALAPPDATA%/bkit/instances/<pid>.json`。
+- `bkit_instances` 列出在线实例（pid、port、file、started）；`bkit_use` 用 pid、文件路径片段或 `latest` 选择窗口。
+- `bkit_launch` 自动查找 `blender.exe`（`BKIT_BLENDER` 或参数覆盖），启用 bkit 并等待桥接就绪；`factory_startup` 传 `--factory-startup` 跳过其他插件与用户偏好；已有活桥接直接复用。
+- `file.quit` 在回执发出后 0.15 s 关闭 Blender；有未保存内容需 `discard_unsaved=true`。
+
+## 错误码
+
+| 错误码 | 含义 |
+| --- | --- |
+| `E_BAD_ARGS` | 参数缺失/类型或取值错误 |
+| `E_NOT_FOUND` | 对象/资源不存在 |
+| `E_CONFLICT` | 状态冲突（如修改器未查看、文件重载中、名称冲突） |
+| `E_FORBIDDEN` | 被禁止的操作（如 `operator.call` 黑名单、`bkit_exec` 未开启） |
+| `E_UNSUPPORTED` | 当前 Blender 构建不支持 |
+| `E_LIMIT` | 超过容量/预算限制 |
+| `E_OPERATOR` | Blender 操作符失败 |
+| `E_AUTH` | token 不匹配 |
+| `E_TIMEOUT` | 执行超时（结果可用 `bkit_result` 读回） |
+| `E_RESULT_LIMIT` | 结果超过单条上限 |
+| `E_BAD_FRAME` / `E_BAD_REQUEST` / `E_UNKNOWN_CMD` | 协议层错误 |
+| `E_TXN` / `E_ROLLBACK` | 事务执行失败/回滚失败 |
+| `E_INTERNAL` | 内部错误 |
+
+设计稿中的 `E_LOCKED`、`E_CONFIRM_REQUIRED`、`E_DIRTY_FILE`、`E_OVERWRITE`、`E_FILE_HELD` 未实现；确认改用显式参数（`overwrite`、`discard_unsaved`）。
+
+## 与设计稿的差异
+
+- 无 `confirm_token`；用显式参数确认。
+- 命令面按对象模型组织（41 域 249 动词），不是设计稿的 202 条命令估算。
+- 工具面 13 个 MCP 工具。

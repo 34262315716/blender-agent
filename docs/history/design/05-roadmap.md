@@ -1,6 +1,6 @@
 # 05 · 开发图与里程碑 DAG
 
-> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../11-milestone-2026-12-14.md)。
 > **实现现状（2026-12-15）**：实际为 41 个域、249 个动词、13 个 MCP 工具；734 项单元测试、34 个 Blender 5.3.0 真机脚本通过。本文的 36/128/202 条命令与 5/8/8 个工具是 12-01 的设计估算，不是当前数字。
 
 > 项目：让 AI Agent 接管 Blender 的自研插件（工作名 **Blender Agent Takeover**，下称 BAT）。
@@ -9,6 +9,13 @@
 > 阶段约束：当前仍是设计评审期，只读；实现从 S 阶段开始，且必须过 gate。目标宿主 Blender **5.3.0**（E:/program/BLENDER/blender.exe），单机单用户，不暴露公网。
 
 ---
+
+## 实现进度（2026-12-15）
+
+- **实际规模**：41 个域、249 个动词、13 个 MCP 工具；734 项单元测试通过；34 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
+- **阶段落地**：S/P0/P1/P2 对应的域已实现——object / modifier / constraint、mesh / geometry nodes / material / texture / world / light / camera / curve / UV / collection / IO / asset，以及动画 / 绑定 / 渲染 / 合成 / VSE / 物理 / 粒子 / 雕刻 / 蜡笔等都在 41 个域内。
+- **数字口径**：本文的 36/128/202 条命令与 5/8/8 个工具是 2026-12-01 的设计估算，不是当前数字；当前数字以上面为准。
+- **验证命令**：`python -m unittest discover -s tests -p 'test_*.py' -q`；每个 `tests/blender_*.py` 用 `blender -b --factory-startup --python-exit-code 7 --python <脚本>` 运行。
 
 ## 0. 结论摘要
 

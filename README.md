@@ -79,17 +79,13 @@ E2E_MISS False E_NOT_FOUND
 
 ## 文档
 
-完整索引见 [docs/README.md](docs/README.md)。当前实现以 [工具说明](docs/tools/07-tools.md) 为准；01–06、08 是 2026-12-01 的设计期文档，保留作设计依据。
+完整索引见 [docs/README.md](docs/README.md)。当前实现方法见 docs/impl/ 与 [工具说明](docs/tools/07-tools.md)。
 
-**设计稿（docs/design/）**
+**当前实现（docs/impl/）**
 
-- [01 API 全景](docs/design/01-api-surface.md)：Blender 5.3 的 2560 个 ops 里只有 689 个能在无头用
-- [02 方案对比](docs/design/02-prior-art.md)：四方案横向对比与可借鉴清单
-- [03 协议](docs/design/03-protocol.md)：BCP/1 与 STSC 单步契约
-- [04 安全](docs/design/04-safety.md)：T1/T2/T3 事务、不可逆八类、验收判据、权限分级
-- [05 开发图](docs/design/05-roadmap.md)：110 任务 / 340 人日 / 关键路径 86 天
-- [06 评审](docs/design/06-review.md)：54 条发现（其中多数为纸面问题）
-- [08 分流](docs/design/08-triage.md)：真问题 vs 伪问题
+- [协议与执行](docs/impl/protocol.md)：架构、帧格式、连接与鉴权、命令与工具、多实例与启动、错误码
+- [事务、验收与权限](docs/impl/safety.md)：事务、验收判据、修改器观看门禁、权限与保护
+- [当前进度与能力清单](docs/impl/roadmap.md)：规模、41 个域清单、验证命令、待办
 
 **工具说明（docs/tools/）**
 
@@ -100,6 +96,16 @@ E2E_MISS False E_NOT_FOUND
 - [09 建模能力记录](docs/history/09-todo-gaps.md)：建模动词、真机结果和能力边界
 - [10 能力缺口](docs/history/10-capability-review.md)：按建模任务梳理后续功能与验收方法
 - [11 阶段总结](docs/history/11-milestone-2026-12-14.md)：2026-12-14 阶段收尾
+
+**设计稿（docs/history/design/，2026-12-01）**
+
+- [01 API 全景](docs/history/design/01-api-surface.md)：Blender 5.3 的 2560 个 ops 里只有 689 个能在无头用
+- [02 方案对比](docs/history/design/02-prior-art.md)：四方案横向对比与可借鉴清单
+- [03 协议](docs/history/design/03-protocol.md)：BCP/1 与 STSC 单步契约
+- [04 安全](docs/history/design/04-safety.md)：T1/T2/T3 事务、不可逆八类、验收判据、权限分级
+- [05 开发图](docs/history/design/05-roadmap.md)：110 任务 / 340 人日 / 关键路径 86 天
+- [06 评审](docs/history/design/06-review.md)：54 条发现（其中多数为纸面问题）
+- [08 分流](docs/history/design/08-triage.md)：真问题 vs 伪问题
 
 ## 许可
 

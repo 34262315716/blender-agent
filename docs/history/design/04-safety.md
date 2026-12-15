@@ -1,13 +1,23 @@
 # 04 · 事务、回滚、验收与权限
 
-> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
-> **实现现状（2026-12-15）**：事务与验收按实现落地（bkit_txn / bkit_verify）；新增修改器「先看后应用」代码门禁——栈变更后 modifier.apply 返回 E_CONFLICT，需先 bkit_see object=<名字> 查看，详见 [07-tools.md](../tools/07-tools.md)。
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../11-milestone-2026-12-14.md)。
+> **实现现状（2026-12-15）**：事务与验收按实现落地（bkit_txn / bkit_verify）；新增修改器「先看后应用」代码门禁——栈变更后 modifier.apply 返回 E_CONFLICT，需先 bkit_see object=<名字> 查看，详见 [07-tools.md](../../tools/07-tools.md)。
 
 > 作者：architect（协议与安全模型设计） · 日期：2026-12-01 · 状态：设计稿 v1，待主人审阅
 > 输入：[`01-api-surface.md`](01-api-surface.md)（5.3 实测）、[`02-prior-art.md`](02-prior-art.md)（四方案对比）、[`03-protocol.md`](03-protocol.md)（BCP/1 协议）
 > 本文只做设计，不含实现代码；JSON/伪代码是契约示意。安全模型的字段必须与 BCP/1 对齐，冲突时以本文 §6 的 amendment 为准。
 
 ---
+
+## 实现对照（2026-12-15）
+
+实际实现与设计稿的差异如下（以 [07-tools.md](../../tools/07-tools.md) 为准）：
+
+- **事务**：`bkit_txn` 最多 32 步（`MAX_STEPS=32`），默认 dry-run 预检，首错即停，成功后可一次撤销；`file`、`io`、`preferences`、`ui`、`render`、`bake`/`bake_clear`、`text.run`、`compositing.preview` 不允许进事务，需单独 `bkit_edit`。
+- **验收**：`bkit_verify` 判据 10 种：`exists`、`modifier`、`dimension`、`location`、`count`、`material`、`ground_gap`、`surface_overlap`、`surface_relation`、`mesh_quality`；结果状态 pass/fail/skipped，`passed` 为全部 pass；视觉项由 `bkit_see` 出图交人工/模型复核。装配测量单次上限 50 万顶点、50 万三角形。
+- **权限**：`bkit_exec` 默认关闭（`allow_exec=False`）；`operator.call` 黑名单：`wm.quit_blender`、`wm.window_close`、`wm.recover_last_session`、`wm.read_factory_settings`、`wm.read_homefile`；`file.save_as` 覆盖需 `overwrite=true`；`file.new` / `file.quit` 丢弃未保存需 `discard_unsaved=true`。
+- **修改器门禁（新增）**：`modifier.add` / `set` / `remove` / `move` 以及 `physics.collision`、`physics.fluid`、`particles.create`、`sculpt.displace`、`geometry_nodes.assign` 成功后会标记该对象的修改器栈变更；未查看时 `modifier.apply` 返回 `E_CONFLICT`，提示用 `bkit_see object=<名字>`；渲染成功后放行，再改栈需再看；状态只在当前 Blender 会话内有效，加载文件清空。
+- **未实现的设计稿项**：`confirm_token`、三级权限 read/write/dangerous、full 模式拒绝、文件快照 T3；实际以显式参数、黑名单、默认关闭和代码门禁替代。
 
 ## 0. 结论摘要
 

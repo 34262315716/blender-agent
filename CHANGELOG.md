@@ -1,5 +1,10 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 技术文档改写为当前实现
+
+- 新增 docs/impl/protocol.md、safety.md、roadmap.md，写当前实现方法（协议与执行、事务/验收/权限/修改器门禁、当前进度与 41 域清单）。
+- 2026-12-01 设计稿移到 docs/history/design/ 作为历史参考；docs/README.md 与 README 文档段同步更新。
+
 ## 未发布 · 2026-12-15 · 文档目录重组
 
 - docs/ 按用途分目录：design/（01–06、08 设计稿）、tools/（07 工具说明）、history/（09–11 能力记录与阶段总结）；新增 [docs/README.md](docs/README.md) 索引。

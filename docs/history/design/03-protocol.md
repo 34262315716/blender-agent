@@ -1,7 +1,7 @@
 # 03 · 进程模型与命令协议（BCP/1）
 
-> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
-> **实现现状（2026-12-15）**：工具面为 13 个 MCP 工具、41 个域 249 个动词；确认采用显式参数（如 file.quit 的 discard_unsaved）而非 confirm_token；错误码与参数以 [07-tools.md](../tools/07-tools.md) 和 bkit_catalog 为准。
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../11-milestone-2026-12-14.md)。
+> **实现现状（2026-12-15）**：工具面为 13 个 MCP 工具、41 个域 249 个动词；确认采用显式参数（如 file.quit 的 discard_unsaved）而非 confirm_token；错误码与参数以 [07-tools.md](../../tools/07-tools.md) 和 bkit_catalog 为准。
 
 > 作者：architect（协议与安全模型设计） · 日期：2026-12-01 · 状态：设计稿 v1，待主人审阅
 > 输入：[`01-api-surface.md`](01-api-surface.md)（本机 Blender 5.3 只读实测）、[`02-prior-art.md`](02-prior-art.md)（四方案横向对比）
@@ -9,6 +9,21 @@
 > 协议代号 **BCP/1**（Blender Command Protocol, v1）。它是 bridge 与 Blender 执行器之间的内部协议，**不是** MCP；MCP 只是它的一种宿主适配器（工具面见 t4）。
 
 ---
+
+## 实现对照（2026-12-15）
+
+实际实现与设计稿的差异如下（以 [07-tools.md](../../tools/07-tools.md) 和 `bkit_catalog` 为准）：
+
+- **帧格式**：4 字节大端长度 + UTF-8 JSON；请求 `{"id","cmd","args"}`，响应 `{"id","ok","result","error"}`；单帧上限 8 MiB（`MAX_FRAME`）；一请求一帧，无流式/分块。
+- **传输与执行**：回环 TCP socket（默认 `127.0.0.1:9878`，端口冲突自动顺延）；一连接一客户端；子线程解析请求，主线程队列执行（timer 泵，单次预算 4 ms、最多 10 条）；可选 token（偏好里设置，默认空表示接受本地客户端）。
+- **命令注册**：`sys.ping`、`bkit_txn`、`bkit_verify`、`bkit_see`、`bkit_exec`、`bkit_catalog`、`bkit_query`、`bkit_edit`、`scene.list`、`object.get`、`object.set`。
+- **MCP 工具（13 个）**：`bkit_catalog`、`bkit_query`、`bkit_edit`、`bkit_txn`、`bkit_verify`、`bkit_see`、`bkit_content`、`bkit_skill`、`bkit_exec`、`bkit_instances`、`bkit_result`、`bkit_launch`、`bkit_use`。
+- **错误码**：实际使用 `E_BAD_ARGS`、`E_NOT_FOUND`、`E_CONFLICT`、`E_FORBIDDEN`、`E_INTERNAL`、`E_UNSUPPORTED`、`E_LIMIT`、`E_OPERATOR`、`E_AUTH`、`E_TIMEOUT`、`E_RESULT_LIMIT`、`E_BAD_FRAME`、`E_BAD_REQUEST`、`E_UNKNOWN_CMD`、`E_TXN`、`E_ROLLBACK` 等；设计稿中的 `E_LOCKED`、`E_CONFIRM_REQUIRED`、`E_DIRTY_FILE`、`E_OVERWRITE`、`E_FILE_HELD` 未实现。
+- **确认机制**：没有 `confirm_token`；改用显式参数——`file.save_as` 覆盖需 `overwrite=true`，`file.new` / `file.quit` 丢弃未保存需 `discard_unsaved=true`。
+- **超时与结果**：执行超时默认 30 s；超时后结果保留 600 s、最多 256 条、总 16 MiB、单条 2 MiB；`bkit_result` 按 `request_id` 读回。
+- **多实例**：每进程一个端口（9878 起顺延），注册表在 `%LOCALAPPDATA%/bkit/instances/<pid>.json`；`bkit_instances` 列窗口，`bkit_use` 选择。
+- **启动与关闭**：`bkit_launch` 自动找 `blender.exe`、启用 bkit、等待桥接（`factory_startup` 跳过其他插件）；`file.quit` 回执后 0.15 s 关闭 Blender，丢弃未保存需 `discard_unsaved=true`。
+- **目录**：`bkit_catalog` 返回域/动词参数；249 个动词全部有参数说明和示例（`catalog_help.py`）。
 
 ## 0. 结论摘要
 
