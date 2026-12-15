@@ -10,7 +10,7 @@
 | 装配卡用原点 Z 判断落地。一个高 2 单位的居中方块在地面上时，原点 Z 应为 1 | 计算网格最低点到水平基准面的有符号间隙 | 分辨浮空、沉底和给定公差内的目标间隙 | ✅ `bkit_verify kind=ground_gap` |
 | `bkit_see` 难以发现被遮挡的穿插，两个包围盒重叠也无法说明表面相交 | 对指定网格对做世界空间 BVH 检测 | 返回相交面索引对数和样例。对包围盒重叠但表面分离的物体返回零 | ✅ `bkit_verify kind=surface_overlap` |
 
-这三项共用一次请求内的求值几何。先支持指定对象对，便于区分需要检查的零件和设计上允许相交的部分。实现与真机回归见 [装配测量](07-tools.md#装配测量) 和 `tests/blender_assembly_check.py`。
+这三项共用一次请求内的求值几何。先支持指定对象对，便于区分需要检查的零件和设计上允许相交的部分。实现与真机回归见 [装配测量](../tools/07-tools.md#装配测量) 和 `tests/blender_assembly_check.py`。
 
 ## 后续缺口
 
@@ -23,7 +23,7 @@
 | 中 | **长任务结果查询**。客户端超时后不能安全重放写请求 | 超时后按 ID 读回完成/失败结果，重复查询不重执行 | ✅ `bkit_result` / `sys.result` |
 | 低 | **自由折线切割和流形挤出**。平面切分无法表达面内折线 | 用明确折点验证切线；挤出后检查连通面区边的流形邻接数 | ✅ `mesh.free_cut` / `mesh.extrude mode=MANIFOLD` |
 
-实现与验收限制见 [工具说明](07-tools.md) 及 `tests/blender_capability_gaps_check.py`、`tests/blender_polyline_check.py`、`tests/blender_result_check.py`。
+实现与验收限制见 [工具说明](../tools/07-tools.md) 及 `tests/blender_capability_gaps_check.py`、`tests/blender_polyline_check.py`、`tests/blender_result_check.py`。
 
 ## 后续补齐（2026-12-14）
 

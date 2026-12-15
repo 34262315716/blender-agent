@@ -13,7 +13,7 @@ Three domains that all need a guarded context:
 * particles — obj.particle_systems with psys.settings; the system is created
   by adding a PARTICLE_SYSTEM modifier to the emitter object.
 
-Evidence for the gates is docs/01-api-surface.md: armature ops 0/49 in OBJECT
+Evidence for the gates is docs/design/01-api-surface.md: armature ops 0/49 in OBJECT
 mode vs 42/49 in EDIT_ARMATURE, pose 5/51 vs 43/51, fluid ops 14/14,
 rigidbody 4/13, particle 12/37, object.mode_set works headless (0.5 ms).
 """

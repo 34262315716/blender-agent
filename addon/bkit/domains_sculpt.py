@@ -1,7 +1,7 @@
 """Sculpt domain: viewport-free brush strokes as geometry algorithms.
 
 bpy.ops.sculpt.brush_stroke needs a 3D viewport and fails poll() in a
-background Blender (docs/01-api-surface.md §4.16: sculpt ops 1/39). These
+background Blender (docs/design/01-api-surface.md §4.16: sculpt ops 1/39). These
 verbs therefore edit mesh vertex coordinates directly with a falloff
 function: no sculpt mode, no active brush, no window.
 

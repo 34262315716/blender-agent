@@ -1,7 +1,7 @@
 """Geometry Nodes domain: node groups, interface sockets, links, assignment, bake.
 
 Everything here is the data layer. Node editing operators need a NODE_EDITOR
-area, which a background Blender does not have (docs/01-api-surface.md §4.6:
+area, which a background Blender does not have (docs/design/01-api-surface.md §4.6:
 node ops pass 4% headless), so the tree is built through
 bpy.data.node_groups / node_tree.nodes / node_tree.interface instead.
 

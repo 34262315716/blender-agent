@@ -1,5 +1,7 @@
 # 06 · 对抗性评审：协议 / 安全 / 开发图
 
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+
 > 审阅人：reviewer（交叉审阅） · 日期：2026-12-01 · 状态：评审稿 v1，待主人与 captain 处置
 > 审阅对象：`03-protocol.md`（1119 行）、`04-safety.md`（716 行）、`05-roadmap.md`（1049 行）
 > 对账材料：`01-api-surface.md`、`02-prior-art.md`（只在对账时引用，不重审）

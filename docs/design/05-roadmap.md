@@ -1,5 +1,8 @@
 # 05 · 开发图与里程碑 DAG
 
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+> **实现现状（2026-12-15）**：实际为 41 个域、249 个动词、13 个 MCP 工具；734 项单元测试、34 个 Blender 5.3.0 真机脚本通过。本文的 36/128/202 条命令与 5/8/8 个工具是 12-01 的设计估算，不是当前数字。
+
 > 项目：让 AI Agent 接管 Blender 的自研插件（工作名 **Blender Agent Takeover**，下称 BAT）。
 > 输入：[01-api-surface.md](01-api-surface.md)、[02-prior-art.md](02-prior-art.md)、[03-protocol.md](03-protocol.md)、[04-safety.md](04-safety.md)。
 > 本文件回答四件事：先做什么、做到什么算完成、依赖谁、会死在哪。

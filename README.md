@@ -2,7 +2,7 @@
 
 让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
-> 2026-12-15 · **bkit 0.2.0 / 41 个域 / 734 个单元测试 / 13 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/07-tools.md)。
+> 2026-12-15 · **bkit 0.2.0 / 41 个域 / 734 个单元测试 / 13 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/history/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/tools/07-tools.md)。
 
 ## 为什么重造
 
@@ -33,7 +33,7 @@ client/bkit_client.py 外部客户端与 CLI
 client/bkit_launch.py 启动 Blender，检查进程与监听端口
 client/bkit_mcp.py    MCP 工具声明、目标选择和转发
 tests/                协议单测、服务端端到端、无头 Blender 实测
-docs/                 调研、协议设计、工具说明和能力记录
+docs/                 文档索引与分类目录（design/ 设计稿、tools/ 工具说明、history/ 能力记录与阶段总结）
 ```
 
 ## 跑起来
@@ -79,16 +79,27 @@ E2E_MISS False E_NOT_FOUND
 
 ## 文档
 
-- [01 API 全景](docs/01-api-surface.md)：Blender 5.3 的 2560 个 ops 里只有 689 个能在无头用
-- [02 方案对比](docs/02-prior-art.md)：四方案横向对比与可借鉴清单
-- [03 协议](docs/03-protocol.md)：BCP/1 与 STSC 单步契约
-- [04 安全](docs/04-safety.md)：T1/T2/T3 事务、不可逆八类、验收判据、权限分级
-- [05 开发图](docs/05-roadmap.md)：110 任务 / 340 人日 / 关键路径 86 天
-- [06 评审](docs/06-review.md)：54 条发现（其中多数为纸面问题）
-- [07 工具说明](docs/07-tools.md) 包含当前 MCP 调用示例、参数和错误处理。
-- [08 分流](docs/08-triage.md)：真问题 vs 伪问题
-- [09 建模能力记录](docs/09-todo-gaps.md) 记录建模动词、真机结果和能力边界。
-- [10 能力缺口](docs/10-capability-review.md) 按建模任务梳理后续功能与验收方法。
+完整索引见 [docs/README.md](docs/README.md)。当前实现以 [工具说明](docs/tools/07-tools.md) 为准；01–06、08 是 2026-12-01 的设计期文档，保留作设计依据。
+
+**设计稿（docs/design/）**
+
+- [01 API 全景](docs/design/01-api-surface.md)：Blender 5.3 的 2560 个 ops 里只有 689 个能在无头用
+- [02 方案对比](docs/design/02-prior-art.md)：四方案横向对比与可借鉴清单
+- [03 协议](docs/design/03-protocol.md)：BCP/1 与 STSC 单步契约
+- [04 安全](docs/design/04-safety.md)：T1/T2/T3 事务、不可逆八类、验收判据、权限分级
+- [05 开发图](docs/design/05-roadmap.md)：110 任务 / 340 人日 / 关键路径 86 天
+- [06 评审](docs/design/06-review.md)：54 条发现（其中多数为纸面问题）
+- [08 分流](docs/design/08-triage.md)：真问题 vs 伪问题
+
+**工具说明（docs/tools/）**
+
+- [07 工具说明](docs/tools/07-tools.md)：当前 MCP 调用示例、参数、错误处理和修改器观看门禁
+
+**能力记录与阶段总结（docs/history/）**
+
+- [09 建模能力记录](docs/history/09-todo-gaps.md)：建模动词、真机结果和能力边界
+- [10 能力缺口](docs/history/10-capability-review.md)：按建模任务梳理后续功能与验收方法
+- [11 阶段总结](docs/history/11-milestone-2026-12-14.md)：2026-12-14 阶段收尾
 
 ## 许可
 

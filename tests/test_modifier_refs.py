@@ -1,6 +1,6 @@
 """Tests for modifier datablock references and the SKIN / SIMPLE_DEFORM gaps.
 
-Covers three gaps from docs/10-todo-gaps.md P1:
+Covers three gaps from docs/history/09-todo-gaps.md P1:
 * G12  - DISPLACE.texture is a Texture datablock, not an object name.
 * G10? - SIMPLE_DEFORM is whitelisted and its origin is a datablock ref.
 * SKIN  - whitelisted, plus mesh.set_skin_vertex writes the skin radii.

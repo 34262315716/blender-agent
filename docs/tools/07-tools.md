@@ -1,6 +1,6 @@
 # 07 · 工具面
 
-> 2026-12-14 更新。bkit 0.2.0 提供 13 个 MCP 工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
+> 2026-12-15 更新。bkit 0.2.0 提供 13 个 MCP 工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
 
 ## 工具清单
 
@@ -367,7 +367,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ## 建模能力补齐（2026-12-04 ~ 12-11）
 
-> 依据：Kurt Blender 教程 7 集的「§AI 视角」逐条映射（人类建模动作 → bkit 动词），共 203 条人类操作。缺口按「多少集独立撞到」排序后分批补。详细待补清单见 [09-todo-gaps.md](09-todo-gaps.md)。
+> 依据：Kurt Blender 教程 7 集的「§AI 视角」逐条映射（人类建模动作 → bkit 动词），共 203 条人类操作。缺口按「多少集独立撞到」排序后分批补。详细待补清单见 [09-todo-gaps.md](../history/09-todo-gaps.md)。
 
 ### 批次一：P0 三条
 
@@ -394,7 +394,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 | `mesh.circle` | verts / radius | 把选中顶点**等分**排成正圆（不是保留原角度）；中心为顶点平均值 |
 | `meshx.loop_cut` | at / axis | 环切 |
 
-`neighbors`、`loops`、`connected` 和 `path` 从原始网格建立邻接图。`geometry` 返回面中心、法线、面积与边长。用 [批量查询实测脚本](../tests/blender_batch_check.py) 在 99,856 个四边面的网格上比较四项拓扑查询，Blender 5.3.0 单次实测从分开调用的 1.586 秒降到批量的 0.489 秒。计时在插件命令层完成，不含 MCP 传输。
+`neighbors`、`loops`、`connected` 和 `path` 从原始网格建立邻接图。`geometry` 返回面中心、法线、面积与边长。用 [批量查询实测脚本](../../tests/blender_batch_check.py) 在 99,856 个四边面的网格上比较四项拓扑查询，Blender 5.3.0 单次实测从分开调用的 1.586 秒降到批量的 0.489 秒。计时在插件命令层完成，不含 MCP 传输。
 
 > **MCP 客户端契约陷阱**：能力实现后若 `client/bkit_mcp.py` 里 `bkit_query` 的 `what` 枚举没同步放行，新查询调不到——能力有了等于白做。加动词时务必同步检查 client schema。
 
@@ -410,7 +410,7 @@ tests/test_vse_gp_ui_prefs.py（36 个：VSE 10 / GP 8 / UI 7 / 偏好 8 / catal
 
 ### 规模
 
-`tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。协作可靠性测试和各轮验证结果见[变更日志](../CHANGELOG.md)。
+`tests/blender_modeling_smoke.py` 覆盖 apply transform / apply modifier / parent / 置换纹理位移 / SKIN / lattice / curve bevel_object / mesh delete 八项。协作可靠性测试和各轮验证结果见[变更日志](../../CHANGELOG.md)。
 
 ### 技能层
 

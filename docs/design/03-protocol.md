@@ -1,5 +1,8 @@
 # 03 · 进程模型与命令协议（BCP/1）
 
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+> **实现现状（2026-12-15）**：工具面为 13 个 MCP 工具、41 个域 249 个动词；确认采用显式参数（如 file.quit 的 discard_unsaved）而非 confirm_token；错误码与参数以 [07-tools.md](../tools/07-tools.md) 和 bkit_catalog 为准。
+
 > 作者：architect（协议与安全模型设计） · 日期：2026-12-01 · 状态：设计稿 v1，待主人审阅
 > 输入：[`01-api-surface.md`](01-api-surface.md)（本机 Blender 5.3 只读实测）、[`02-prior-art.md`](02-prior-art.md)（四方案横向对比）
 > 本文只做设计，不含实现代码；文中的 JSON 片段是协议定义与示例，不是可直接运行的实现。

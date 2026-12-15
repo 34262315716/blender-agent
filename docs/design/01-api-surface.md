@@ -1,5 +1,7 @@
 # 01 · Blender 5.3 bpy 能力全景（只读探测）
 
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+
 > 探测对象：`E:\program\BLENDER\blender.exe`（Blender 5.3.0，build 2026-11-10，hash `02f0899d78e3`，Python 3.13.13，Windows 11）
 > 探测方式：`blender -b --factory-startup -noaudio --python <probe>.py`，独立进程，不加载用户插件、不触碰用户正在使用的 Blender 会话。
 > 产出时间：2026-12-01。所有数字均来自本机实测（脚本与原始 JSON 见 `E:\file\blender-agent\probe\`），不是文档转述。

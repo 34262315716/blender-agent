@@ -1,5 +1,8 @@
 # 04 · 事务、回滚、验收与权限
 
+> **文档状态**：2026-12-01 设计期文档，保留作设计依据。当前实现以 [07-tools.md](../tools/07-tools.md) 为准；阶段记录见 [11-milestone-2026-12-14.md](../history/11-milestone-2026-12-14.md)。
+> **实现现状（2026-12-15）**：事务与验收按实现落地（bkit_txn / bkit_verify）；新增修改器「先看后应用」代码门禁——栈变更后 modifier.apply 返回 E_CONFLICT，需先 bkit_see object=<名字> 查看，详见 [07-tools.md](../tools/07-tools.md)。
+
 > 作者：architect（协议与安全模型设计） · 日期：2026-12-01 · 状态：设计稿 v1，待主人审阅
 > 输入：[`01-api-surface.md`](01-api-surface.md)（5.3 实测）、[`02-prior-art.md`](02-prior-art.md)（四方案对比）、[`03-protocol.md`](03-protocol.md)（BCP/1 协议）
 > 本文只做设计，不含实现代码；JSON/伪代码是契约示意。安全模型的字段必须与 BCP/1 对齐，冲突时以本文 §6 的 amendment 为准。

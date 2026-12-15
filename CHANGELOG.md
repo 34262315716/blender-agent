@@ -1,5 +1,10 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 文档目录重组
+
+- docs/ 按用途分目录：design/（01–06、08 设计稿）、tools/（07 工具说明）、history/（09–11 能力记录与阶段总结）；新增 [docs/README.md](docs/README.md) 索引。
+- 设计文档顶部标注「设计期文档」状态，03/04/05 补充实现现状说明；全仓引用路径同步更新。
+
 ## 未发布 · 2026-12-15 · 修改器先看后应用门禁 + catalog 补全
 
 - `modifier.add` / `set` / `remove` / `move` 以及 `physics.collision`、`physics.fluid`、`particles.create`、`sculpt.displace`、`geometry_nodes.assign` 成功后会标记该对象的修改器栈已变更；未查看时 `modifier.apply` 返回 `E_CONFLICT`，提示用 `bkit_see object=<名字>`。
@@ -37,7 +42,7 @@
 - `bkit_catalog` 的动词详情增加参数说明、已知默认值和枚举。63 个调用示例覆盖 41 个域，旧 `props` 类型表保持兼容。
 - `bkit_query` 可按顺序批量读取 1–32 项，在请求内复用最近一张网格的拓扑图和求值后的包围盒。单查调用方式不变。
 - `bkit_verify` 批量检查 `exists` 时只建立一次场景名称集合。表面相交检测先排除不相交分块，再计算候选组合预算，复用同顺序对象对的结果。
-- [调用说明](docs/07-tools.md#查参数和批量读取) · [单测](tests/test_query_batch.py) · [Blender 真机对照](tests/blender_batch_check.py)
+- [调用说明](docs/tools/07-tools.md#查参数和批量读取) · [单测](tests/test_query_batch.py) · [Blender 真机对照](tests/blender_batch_check.py)
 
 691 项单测通过（新增 7 项）。真机 5.1.2 上 9.9 万面网格的拓扑批量读取从 1.542 秒降到 0.486 秒，表面相交检测 139 对面。
 
@@ -71,7 +76,7 @@
 
 - 新增 `bkit_query` 的 `object.bounds` 查询，可读取求值网格沿世界轴的边界、中心和尺寸。
 - `bkit_verify` 新增 `ground_gap` 和 `surface_overlap`，分别测量水平面间隙和两个网格的表面相交情况。验收判据从 6 项增至 8 项，MCP 工具仍为 11 个。
-- [装配测量示例](docs/07-tools.md#装配测量) 说明坐标、容差和包含关系的限制。[能力核对](docs/10-capability-review.md) 列出待补功能。
+- [装配测量示例](docs/tools/07-tools.md#装配测量) 说明坐标、容差和包含关系的限制。[能力核对](docs/history/10-capability-review.md) 列出待补功能。
 
 668 项单测通过。[装配回归脚本](tests/blender_assembly_check.py) 在 Blender 5.1.2 和 5.3.0 各执行两次。首次在工厂场景建立样例并保存，第二次使用独立进程重开文件，两轮结果一致。
 
@@ -110,4 +115,4 @@ Windows 下 664 项 Python 单测通过。Blender 5.3.0 的 24 个无头脚本�
 
 `file.new` 回归覆盖了拒绝、排队、阻止后续写入和注销回调，未执行实际重载。若原文件已经处于未保存状态且调用方明确允许丢弃，单个布尔标记无法区分等待期间又发生的手动编辑。
 
-复测命令见 [README](README.md)，参数和错误处理见 [工具说明](docs/07-tools.md)。
+复测命令见 [README](README.md)，参数和错误处理见 [工具说明](docs/tools/07-tools.md)。
