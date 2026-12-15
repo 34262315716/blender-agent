@@ -43,6 +43,9 @@ docs/                 文档索引与分类目录（design/ 设计稿、tools/ �
 以下 PowerShell 命令在插件仓库根目录执行。多窗口作业先用 MCP 的 `bkit_instances` 列出候选窗口，再用 `bkit_use` 锁定目标。独立 CLI 使用自己的 `--port` 参数。
 
 ```powershell
+# 一键回归：单元测试 + 全部 tests/blender_*.py（需要 Blender 5.3）
+python scripts/run_all_checks.py
+
 # Python 单元测试
 python -B -X utf8 -m unittest discover -s tests -p 'test_*.py'
 

@@ -5,7 +5,7 @@
 ## 规模
 
 - 41 个域、249 个动词、13 个 MCP 工具。
-- 734 项单元测试通过；34 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
+- 734 项单元测试通过；35 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
 - 目标宿主：Blender 5.3.0（`E:\program\BLENDER\blender.exe`）。
 
 ## 域清单
@@ -57,9 +57,28 @@
 ## 验证命令
 
 ```bash
+# 一键回归：单元测试 + 全部 tests/blender_*.py
+python scripts/run_all_checks.py
+
+# 单独跑
 python -m unittest discover -s tests -p 'test_*.py' -q
 blender -b --factory-startup --python-exit-code 7 --python tests/blender_xxx.py
 ```
+
+`run_all_checks.py` 支持 `--only-unittest`、`--only-blender`、`--blender`、`--pattern`、`--timeout`；失败时打印日志尾部并写到临时目录，全部通过退出码 0。
+
+## 性能基准（2026-12-15，99856 面网格）
+
+脚本 `tests/blender_perf_bench.py`：
+
+| 操作 | 耗时 |
+| --- | --- |
+| `uv_quality` | 4.2 s（优化前 37.2 s） |
+| `meshx.lod`（levels=2） | 1.7 s |
+| `collision_proxy` DECIMATE ratio 0.2 | 0.9 s |
+| `collision_proxy` HULL | 0.1 s |
+
+`uv_quality` 的优化：UV 用 `foreach_get` 批量提取，重叠检测从固定 0.125 网格改为按平均三角形尺寸自适应网格。
 
 ## 待办（未排期）
 

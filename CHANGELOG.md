@@ -1,5 +1,12 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 一键回归脚本、大网格基准与 uv_quality 优化
+
+- 新增 `scripts/run_all_checks.py`：一条命令跑单元测试 + 全部 `tests/blender_*.py`，汇总通过/失败（支持 `--only-unittest` / `--only-blender` / `--blender` / `--pattern` / `--timeout`）。
+- 新增 `tests/blender_perf_bench.py`：99856 面网格基准。
+- `uv_quality` 优化：UV 用 `foreach_get` 批量提取、重叠检测按平均三角形尺寸自适应网格（原固定 cell_size=0.125）；10 万面耗时 37.2 s → 4.2 s。
+- 单测 734 项、真机 35 个脚本全过（`run_all_checks.py` 36 项 42.8 s）。
+
 ## 未发布 · 2026-12-15 · 技术文档改写为当前实现
 
 - 新增 docs/impl/protocol.md、safety.md、roadmap.md，写当前实现方法（协议与执行、事务/验收/权限/修改器门禁、当前进度与 41 域清单）。

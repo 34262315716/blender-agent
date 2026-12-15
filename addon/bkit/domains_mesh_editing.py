@@ -955,9 +955,13 @@ def _uv_loop_indices(polygon: Any) -> list[int]:
     return list(range(start, start + total))
 
 
-def _uv_polygon_points(mesh: Any, polygon: Any, uv_data: Any) -> list[tuple[float, float]]:
+def _uv_polygon_points(mesh: Any, polygon: Any, uv_data: Any,
+                       flat_uv: list[float] | None = None) -> list[tuple[float, float]]:
+    indices = _uv_loop_indices(polygon)
+    if flat_uv is not None:
+        return [(flat_uv[index * 2], flat_uv[index * 2 + 1]) for index in indices]
     points = []
-    for loop_index in _uv_loop_indices(polygon):
+    for loop_index in indices:
         uv = uv_data[loop_index].uv
         points.append((float(uv[0]), float(uv[1])))
     return points
@@ -1038,6 +1042,13 @@ def _uv_quality(mesh: Any, props: dict) -> dict:
             or not 0 <= sample_limit <= 100):
         raise CommandError("E_BAD_ARGS", "sample_limit must be an integer within 0..100")
     uv_data = layer.data
+    flat_uv = None
+    if hasattr(uv_data, "foreach_get"):
+        try:
+            flat_uv = [0.0] * (len(uv_data) * 2)
+            uv_data.foreach_get("uv", flat_uv)
+        except (TypeError, ValueError, AttributeError):
+            flat_uv = None
     polygons = list(mesh.polygons)
     parent = list(range(len(polygons)))
 
@@ -1057,7 +1068,7 @@ def _uv_quality(mesh: Any, props: dict) -> dict:
     densities: list[float] = []
     triangles: list = []
     for face_index, polygon in enumerate(polygons):
-        points = _uv_polygon_points(mesh, polygon, uv_data)
+        points = _uv_polygon_points(mesh, polygon, uv_data, flat_uv)
         for vertex_index, point in zip(polygon.vertices, points):
             key = (int(vertex_index), round(point[0], 6), round(point[1], 6))
             owner = vertex_owner.get(key)
@@ -1075,15 +1086,20 @@ def _uv_quality(mesh: Any, props: dict) -> dict:
             triangles.append((face_index, triangle))
     islands = len({find(index) for index in range(len(polygons))})
 
-    cell_size = 0.125
-    cells: dict[tuple[int, int], list[int]] = {}
     bounds = []
-    for triangle_index, (_face, triangle) in enumerate(triangles):
+    for _face, triangle in triangles:
         xs = [point[0] for point in triangle]
         ys = [point[1] for point in triangle]
         bounds.append((min(xs), max(xs), min(ys), max(ys)))
-        for cell_x in range(math.floor(min(xs) / cell_size), math.floor(max(xs) / cell_size) + 1):
-            for cell_y in range(math.floor(min(ys) / cell_size), math.floor(max(ys) / cell_size) + 1):
+    if bounds:
+        average_box = sum((box[1] - box[0]) * (box[3] - box[2]) for box in bounds) / len(bounds)
+        cell_size = max(1e-5, math.sqrt(max(average_box, 1e-12) * 4.0))
+    else:
+        cell_size = 0.125
+    cells: dict[tuple[int, int], list[int]] = {}
+    for triangle_index, (min_x, max_x, min_y, max_y) in enumerate(bounds):
+        for cell_x in range(math.floor(min_x / cell_size), math.floor(max_x / cell_size) + 1):
+            for cell_y in range(math.floor(min_y / cell_size), math.floor(max_y / cell_size) + 1):
                 cells.setdefault((cell_x, cell_y), []).append(triangle_index)
     pairs: set[tuple[int, int]] = set()
     for members in cells.values():

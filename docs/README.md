@@ -38,6 +38,6 @@
 ## 当前实现速览
 
 - 41 个域、249 个动词、13 个 MCP 工具
-- 734 项单元测试；34 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过
+- 734 项单元测试；35 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过
 - 修改器先看后应用由代码门禁保证；`bkit_see object=<名字>` 自动取景并解除门禁
 - 逐项变更见 [CHANGELOG.md](../CHANGELOG.md)
