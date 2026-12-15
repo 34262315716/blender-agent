@@ -110,6 +110,52 @@ class FocusTest(unittest.TestCase):
         self.assertIsNone(commands.cmd_focus({})["focus"])
 
 
+class SelectBoxTest(unittest.TestCase):
+    def setUp(self):
+        fake_bpy.reset_scene()
+        session.focus_clear()
+
+    def test_select_box_narrows_vertices_and_faces(self):
+        commands.cmd_edit({"target": "Panel", "domain": "object", "verb": "create", "props": {
+            "verts": [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [2, 0, 0], [2, 1, 0]],
+            "faces": [[0, 1, 2, 3], [1, 4, 5, 2]]}})
+        result = commands.cmd_edit({"target": "Panel", "domain": "mesh", "verb": "select",
+                                    "props": {"mode": "SET",
+                                              "box": {"min": [-0.1, -0.1, -0.1],
+                                                      "max": [1.1, 1.1, 0.1]}}})
+        self.assertEqual(result["selected"], {"verts": 4, "edges": 4, "faces": 1})
+        with self.assertRaises(CommandError) as caught:
+            commands.cmd_edit({"target": "Panel", "domain": "mesh", "verb": "select",
+                               "props": {"box": {"min": [1, 0, 0], "max": [0, 1, 0]}}})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
+
+class LoopRingTest(unittest.TestCase):
+    def setUp(self):
+        fake_bpy.reset_scene()
+        session.focus_clear()
+
+    def test_loop_cut_returns_the_new_ring_and_axis_transform_moves_it(self):
+        edit("Cube", "object", "create", {"type": "MESH"})
+        cut = edit("Cube", "meshx", "loop_cut", {"axis": "Z", "at": 0.5})
+        self.assertEqual(len(cut["ring_verts"]), 4)
+        cube = bpy.data.objects.get("Cube")
+        before = [list(vertex.co) for vertex in cube.data.vertices]
+        edit("Cube", "mesh", "transform", {"verts": cut["ring_verts"],
+                                           "offset": [0, 0, 0.25]})
+        after = [list(vertex.co) for vertex in cube.data.vertices]
+        for index in cut["ring_verts"]:
+            self.assertAlmostEqual(after[index][2] - before[index][2], 0.25, places=5)
+        edit("Cube", "mesh", "transform", {"verts": cut["ring_verts"],
+                                           "scale": [2.0, 1.0, 1.0]})
+        scaled = [list(vertex.co) for vertex in cube.data.vertices]
+        for index in cut["ring_verts"]:
+            self.assertAlmostEqual(scaled[index][0], after[index][0] * 2.0, places=5)
+        with self.assertRaises(CommandError) as caught:
+            edit("Cube", "mesh", "transform", {"verts": cut["ring_verts"]})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+
+
 class AnglesValidationTest(unittest.TestCase):
     def setUp(self):
         fake_bpy.reset_scene()
@@ -135,6 +181,16 @@ class AnglesValidationTest(unittest.TestCase):
         with self.assertRaises(CommandError) as caught:
             commands.cmd_see({"view": "angles", "object": "Ghost"})
         self.assertEqual(code(caught.exception), "E_NOT_FOUND")
+        fake_bpy.link_new_object("Other")
+        with self.assertRaises(CommandError) as caught:
+            commands.cmd_see({"object": "Shape", "objects": ["Other"]})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
+        with self.assertRaises(CommandError) as caught:
+            commands.cmd_see({"objects": ["Ghost"]})
+        self.assertEqual(code(caught.exception), "E_NOT_FOUND")
+        with self.assertRaises(CommandError) as caught:
+            commands.cmd_see({"objects": []})
+        self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
 
 if __name__ == "__main__":

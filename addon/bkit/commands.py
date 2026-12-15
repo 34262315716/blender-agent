@@ -79,6 +79,7 @@ def cmd_object_get(args: dict) -> dict:
         "dimensions": list(obj.dimensions),
         "parent": obj.parent.name if obj.parent else None,
         "modifiers": [m.name for m in obj.modifiers],
+        "mode": getattr(obj, "mode", "OBJECT"),
     }
 
 
@@ -899,6 +900,25 @@ def cmd_see(args: dict) -> dict:
     if not (64 <= width <= 2048 and 64 <= height <= 2048):
         raise CommandError("E_BAD_ARGS", "width and height must be within 64..2048")
     focus = None
+    focus_objects = None
+    objects_arg = args.get("objects")
+    if objects_arg is not None:
+        if args.get("object") is not None or args.get("camera") is not None:
+            raise CommandError("E_BAD_ARGS",
+                               "pass objects alone (not together with object or camera)")
+        if not isinstance(objects_arg, (list, tuple)) or not objects_arg or len(objects_arg) > 32:
+            raise CommandError("E_BAD_ARGS", "objects must be a non-empty list of up to 32 names")
+        focus_objects = []
+        for raw in objects_arg:
+            if not isinstance(raw, str) or not raw.strip():
+                raise CommandError("E_BAD_ARGS", "objects entries must be non-empty object names")
+            item_name = raw.strip()
+            item = bpy.data.objects.get(item_name)
+            if item is None:
+                raise CommandError("E_NOT_FOUND", f"no object named {item_name!r}")
+            if item.type != "MESH":
+                raise CommandError("E_BAD_ARGS", f"{item_name!r} is {item.type}, not a MESH")
+            focus_objects.append(item_name)
     focus_name = args.get("object")
     if focus_name is not None:
         if not isinstance(focus_name, str) or not focus_name.strip():
@@ -920,7 +940,7 @@ def cmd_see(args: dict) -> dict:
         directory = os.path.dirname(out_path)
         if directory and not os.path.isdir(directory):
             raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
-    if camera is None and focus is None and scene.camera is None:
+    if camera is None and focus is None and focus_objects is None and scene.camera is None:
         raise CommandError("E_NOT_FOUND", "scene has no active camera")
     eevee = getattr(scene, "eevee", None)
     cycles = getattr(scene, "cycles", None)
@@ -941,9 +961,23 @@ def cmd_see(args: dict) -> dict:
     auto_data = None
     shown_camera = None
     try:
-        if focus is not None:
-            location, rotation, distance = _frame_camera(
-                Assembly().bounds(focus.name), width, height)
+        if focus is not None or focus_objects is not None:
+            if focus is not None:
+                bounds = Assembly().bounds(focus.name)
+            else:
+                assembly = Assembly()
+                bounds = None
+                for item_name in focus_objects:
+                    item_bounds = assembly.bounds(item_name)
+                    if bounds is None:
+                        bounds = {"min": list(item_bounds["min"]),
+                                  "max": list(item_bounds["max"])}
+                    else:
+                        bounds["min"] = [min(a, b) for a, b in zip(bounds["min"], item_bounds["min"])]
+                        bounds["max"] = [max(a, b) for a, b in zip(bounds["max"], item_bounds["max"])]
+                bounds["size"] = [b - a for a, b in zip(bounds["min"], bounds["max"])]
+                bounds["center"] = [(a + b) / 2.0 for a, b in zip(bounds["min"], bounds["max"])]
+            location, rotation, distance = _frame_camera(bounds, width, height)
             auto_data = bpy.data.cameras.new("__bkit_see_camera")
             auto_camera = bpy.data.objects.new("__bkit_see_camera", auto_data)
             auto_camera.location = location
@@ -974,7 +1008,7 @@ def cmd_see(args: dict) -> dict:
         bpy.ops.render.render(write_still=True)
         with open(written, "rb") as stream:
             data = stream.read()
-        shown_camera = (camera or saved["camera"]).name
+        shown_camera = (camera or saved["camera"]).name if camera or saved["camera"] else "auto"
     finally:
         scene.render.resolution_x = saved["x"]
         scene.render.resolution_y = saved["y"]
@@ -1009,6 +1043,8 @@ def cmd_see(args: dict) -> dict:
     }
     if focus is not None:
         result["object"] = focus.name
+    if focus_objects is not None:
+        result["objects"] = focus_objects
     if samples is not None:
         result["samples"] = samples
     if out_path:

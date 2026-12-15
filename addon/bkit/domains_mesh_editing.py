@@ -38,7 +38,7 @@ Vec3 = "vec3"
 Any_ = "any"
 
 VERBS: dict[str, dict] = {
-    "select": {"verts": Any_, "edges": Any_, "faces": Any_, "mode": Str},
+    "select": {"verts": Any_, "edges": Any_, "faces": Any_, "mode": Str, "box": Any_},
     "delete": {"kind": Str, "indices": Any_, "context": Str},
     "fill": {"edges": Any_},
     "grid_fill": {"edges": Any_, "span": Int, "offset": Int, "simple_blend": Bool},
@@ -50,8 +50,8 @@ VERBS: dict[str, dict] = {
     "knife": {"face": Int, "points": Any_, "lines": Any_},
     "slide": {"edge": Int, "verts": Any_, "factor": Float},
     "circle": {"verts": Any_, "radius": Float},
-    "transform": {"verts": Any_, "matrix": Any_, "center": Vec3,
-                  "falloff_radius": Float, "falloff_type": Str,
+    "transform": {"verts": Any_, "matrix": Any_, "offset": Vec3, "scale": Vec3,
+                  "center": Vec3, "falloff_radius": Float, "falloff_type": Str,
                   "falloff_invert": Bool},
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
     "set_skin_vertex": {"verts": Any_, "radius": Any_},
@@ -178,6 +178,40 @@ def _apply_selection(collections: list, mode: str) -> None:
                 items[index].select = True
 
 
+def _box_indices(props, vert_cos, edge_verts, face_verts, verts, edges, faces):
+    """Narrow element index lists to elements wholly inside a local-space box."""
+    box = props.get("box")
+    if box is None:
+        return verts, edges, faces
+    if not isinstance(box, dict) or "min" not in box or "max" not in box:
+        raise CommandError("E_BAD_ARGS", "box must be an object with min and max [x, y, z]")
+    bounds = []
+    for key in ("min", "max"):
+        value = box[key]
+        if (not isinstance(value, (list, tuple)) or len(value) != 3
+                or any(isinstance(item, bool) or not isinstance(item, (int, float))
+                       for item in value)):
+            raise CommandError("E_BAD_ARGS", f"box.{key} must be three numbers")
+        bounds.append([float(item) for item in value])
+    low, high = bounds
+    if any(low[i] > high[i] for i in range(3)):
+        raise CommandError("E_BAD_ARGS", "box.min must not be greater than box.max")
+
+    def inside(co):
+        return all(low[i] <= float(co[i]) <= high[i] for i in range(3))
+
+    allowed_v = {index for index, co in enumerate(vert_cos) if inside(co)}
+    allowed_e = {index for index, item in enumerate(edge_verts)
+                 if all(vertex in allowed_v for vertex in item)}
+    allowed_f = {index for index, item in enumerate(face_verts)
+                 if all(vertex in allowed_v for vertex in item)}
+
+    def narrow(given, allowed):
+        return sorted(allowed if not given else (set(given) & allowed))
+
+    return narrow(verts, allowed_v), narrow(edges, allowed_e), narrow(faces, allowed_f)
+
+
 def _select(obj: Any, props: dict) -> dict:
     mesh = _mesh(obj)
     mode = str(props.get("mode", "SET")).upper()
@@ -192,6 +226,12 @@ def _select(obj: Any, props: dict) -> dict:
         verts = _indices(props.get("verts"), len(bm.verts), "verts", allow_empty=True)
         edges = _indices(props.get("edges"), len(bm.edges), "edges", allow_empty=True)
         faces = _indices(props.get("faces"), len(bm.faces), "faces", allow_empty=True)
+        vmap = {vertex: index for index, vertex in enumerate(bm.verts)}
+        verts, edges, faces = _box_indices(
+            props, [vertex.co for vertex in bm.verts],
+            [[vmap[vertex] for vertex in edge.verts] for edge in bm.edges],
+            [[vmap[vertex] for vertex in face.verts] for face in bm.faces],
+            verts, edges, faces)
         collections = (("verts", list(bm.verts), verts),
                        ("edges", list(bm.edges), edges),
                        ("faces", list(bm.faces), faces))
@@ -210,6 +250,11 @@ def _select(obj: Any, props: dict) -> dict:
     verts = _indices(props.get("verts"), len(mesh.vertices), "verts", allow_empty=True)
     edges = _indices(props.get("edges"), len(mesh.edges), "edges", allow_empty=True)
     faces = _indices(props.get("faces"), len(mesh.polygons), "faces", allow_empty=True)
+    verts, edges, faces = _box_indices(
+        props, [vertex.co for vertex in mesh.vertices],
+        [list(edge.vertices) for edge in mesh.edges],
+        [list(polygon.vertices) for polygon in mesh.polygons],
+        verts, edges, faces)
     collections = (("verts", list(mesh.vertices), verts),
                    ("edges", list(mesh.edges), edges),
                    ("faces", list(mesh.polygons), faces))
@@ -500,7 +545,15 @@ def _transform(obj: Any, props: dict) -> dict:
     matrix is applied verbatim, which keeps the pre-falloff behaviour.
     """
     mesh = _mesh(obj)
-    rows = _matrix(props.get("matrix"))
+    matrix_given = props.get("matrix") is not None
+    rows = _matrix(props.get("matrix")) if matrix_given else None
+    raw_offset = props.get("offset")
+    raw_scale = props.get("scale")
+    if rows is None and raw_offset is None and raw_scale is None:
+        raise CommandError("E_BAD_ARGS",
+                           "mesh.transform needs matrix, offset or scale")
+    offset_vec = _vec3_value(raw_offset, "offset") if raw_offset is not None else None
+    scale_vec = _vec3_value(raw_scale, "scale") if raw_scale is not None else None
     with mesh_util.read_mesh(obj) as read:
         total = len(read.vertices)
         picked = props.get("verts")
@@ -547,11 +600,19 @@ def _transform(obj: Any, props: dict) -> dict:
                     weight = 1.0 - weight
             if weight > 0.0:
                 affected += 1
-            target = (
-                rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
-                rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
-                rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
-            )
+            if rows is not None:
+                target = (
+                    rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
+                    rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
+                    rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
+                )
+            else:
+                original = (x, y, z)
+                target = tuple(
+                    center[axis] + (original[axis] - center[axis])
+                    * (scale_vec[axis] if scale_vec is not None else 1.0)
+                    + (offset_vec[axis] if offset_vec is not None else 0.0)
+                    for axis in range(3))
             if falloff_radius is None:
                 moved = target
             else:

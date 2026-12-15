@@ -582,7 +582,7 @@ def _loop_cut(obj: Any, props: dict) -> dict:
         plane_co[index] = position
         plane_no[index] = 1.0
         before = [len(mesh.verts), len(mesh.edges), len(mesh.faces)]
-        bmesh.ops.bisect_plane(
+        cut = bmesh.ops.bisect_plane(
             mesh,
             geom=list(mesh.verts) + list(mesh.edges) + list(mesh.faces),
             plane_co=plane_co,
@@ -590,9 +590,25 @@ def _loop_cut(obj: Any, props: dict) -> dict:
             clear_inner=False,
             clear_outer=False,
         )
+        if hasattr(mesh.verts, "index_update"):
+            mesh.verts.index_update()
+        if hasattr(mesh.edges, "index_update"):
+            mesh.edges.index_update()
+        ring_verts = set()
+        ring_edges = set()
+        for item in cut.get("geom_cut", []):
+            if isinstance(item, int):
+                ring_verts.add(item)
+            elif hasattr(item, "co"):
+                ring_verts.add(item.index)
+            elif hasattr(item, "verts"):
+                ring_edges.add(item.index)
+        ring_verts = sorted(ring_verts)
+        ring_edges = sorted(ring_edges)
         after = [len(mesh.verts), len(mesh.edges), len(mesh.faces)]
     return {"object": obj.name, "axis": axis, "at": float(at),
-            "position": position, "before": before, "after": after}
+            "position": position, "before": before, "after": after,
+            "ring_verts": ring_verts, "ring_edges": ring_edges}
 
 
 def _set_origin(obj: Any, props: dict) -> dict:
