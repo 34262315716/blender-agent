@@ -1,5 +1,13 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 适配 arjun988/blender-skills 其余技能卡
+
+- 新增 38 张技术卡（翻译成 bkit 动词）：blender-director、blender-modeler、sculpting、rigging、animation、geometry-nodes、procedural-modeling、retopology、uv-workflow、texture-workflow、materials、lookdev、lighting、rendering、camera-cinematography、compositing、export-pipeline、asset-optimization、lod-pipeline、collision-proxy、character-artist、creature-artist、prop-artist、environment-artist、vehicle-artist、vegetation-artist、archviz、qa-review、scene-assembly、set-dressing、character-archetypes、physics-sim、cloth-sim、vfx-fx、hair-groom、unity-export、unreal-export、godot-export。
+- 补上漏掉的两张风格卡：neon-retrofuturism、visual-console-eras。
+- 第三方卡 meshy-3d 未接入（需要第三方 API）。
+- 技能包入口 _pack-entry.md 更新为 51 张流程/技术卡 + 55 张风格卡（合计 106 张），同步到 DSH 技能目录。
+- 适配中发现的 bkit 工具缺口记录在各卡的「缺口与绕行」一节。
+
 ## 未发布 · 2026-12-15 · 一键回归脚本、大网格基准与 uv_quality 优化
 
 - 新增 `scripts/run_all_checks.py`：一条命令跑单元测试 + 全部 `tests/blender_*.py`，汇总通过/失败（支持 `--only-unittest` / `--only-blender` / `--blender` / `--pattern` / `--timeout`）。
