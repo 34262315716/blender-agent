@@ -111,7 +111,7 @@ bkit 动词：`sculpt.inflate` / `sculpt.smooth` / `sculpt.flatten` / `sculpt.gr
 
 ## 缺口与绕行
 
-- bkit 的 `sculpt.*` 是程序化笔刷（按中心和半径），不是交互式笔刷；精细笔触用 `bkit_exec` 或手工。
+- bkit 的 `sculpt.*` 是程序化笔刷（按中心和半径）；命名笔刷用 `sculpt.brush {brush, center, radius, strength}`，沿路径用 `sculpt.stroke {brush, points, radius, strength}`（Draw/Clay Strips/Crease/Grab/Inflate/Deflate/Scrape/Dam Standard/Layer/Smooth）。
 - 没有 Dyntopo/Multires 开关动词；用 `modifier.add {type:"SUBSURF"}` / `modifier.add {type:"REMESH"}` 替代。
 - 没有 alpha 贴图雕刻；用 `sculpt.displace` 或 DISPLACE 修改器 + 纹理。
 - 权重绘制/拓扑笔刷没有交互式入口。

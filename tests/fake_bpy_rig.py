@@ -320,18 +320,39 @@ class RigModifierList(fake_bpy.FakeModifierList):
 
 
 class FakeVertexGroup:
-    def __init__(self, name):
+    def __init__(self, name, index=0):
         self.name = name
+        self.index = index
+        self._weights = {}
+
+    def add(self, indices, weight, mode="REPLACE"):
+        for index in indices:
+            self._weights[int(index)] = float(weight)
+
+    def remove(self, indices):
+        for index in indices:
+            self._weights.pop(int(index), None)
+
+    def weight(self, index):
+        return self._weights.get(int(index), 0.0)
 
 
 class FakeVertexGroupList:
     def __init__(self):
         self._items = []
+        self.active = None
 
     def new(self, name):
-        group = FakeVertexGroup(name)
+        group = FakeVertexGroup(name, len(self._items))
         self._items.append(group)
+        if self.active is None:
+            self.active = group
         return group
+
+    def remove(self, group):
+        self._items.remove(group)
+        if self.active is group:
+            self.active = self._items[0] if self._items else None
 
     def get(self, name, default=None):
         for group in self._items:
@@ -700,6 +721,18 @@ def install():
                                                   _parent_set)
     object_ops.forcefield_toggle = fake_bpy.FakeOperator("forcefield_toggle", (),
                                                          _forcefield_toggle)
+    object_ops.vertex_group_normalize_all = fake_bpy.FakeOperator(
+        "vertex_group_normalize_all", ("group_select_mode", "lock_active"),
+        lambda **kwargs: {"FINISHED"})
+    object_ops.vertex_group_clean = fake_bpy.FakeOperator(
+        "vertex_group_clean", ("group_select_mode", "limit", "keep_single"),
+        lambda **kwargs: {"FINISHED"})
+    object_ops.vertex_group_limit_total = fake_bpy.FakeOperator(
+        "vertex_group_limit_total", ("group_select_mode", "limit"),
+        lambda **kwargs: {"FINISHED"})
+    object_ops.vertex_group_smooth = fake_bpy.FakeOperator(
+        "vertex_group_smooth", ("group_select_mode", "factor", "repeat", "expand"),
+        lambda **kwargs: {"FINISHED"})
 
     ops.rigidbody = types.SimpleNamespace(
         world_add=fake_bpy.FakeOperator("world_add", (), _world_add),

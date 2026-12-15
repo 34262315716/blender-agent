@@ -69,8 +69,8 @@ class CatalogRegistrationTest(GeometryTestCase):
 
     def test_sculpt_and_meshx_verbs(self):
         self.assertEqual(sorted(domains.catalog("sculpt")["verbs"]),
-                         ["displace", "flatten", "grab", "inflate",
-                          "list_brushes", "smooth"])
+                         ["brush", "displace", "flatten", "grab", "inflate",
+                          "list_brushes", "smooth", "stroke"])
         meshx = domains.catalog("meshx")["verbs"]
         for expected in ("mode", "subdivide", "weld", "merge_by_distance",
                          "recalc_normals", "shade", "set_origin", "join",

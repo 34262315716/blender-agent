@@ -27,6 +27,7 @@ Str = "str"
 Float = "float"
 Int = "int"
 Vec3 = "vec3"
+Any_ = "any"
 
 MAX_VERTICES = 200_000
 MAX_ITERATIONS = 50
@@ -40,6 +41,42 @@ BRUSHES = {
     "grab": "translate vertices by delta with the falloff weight",
     "displace": "add a DISPLACE modifier driven by a bpy texture (non destructive)",
 }
+
+# Named sculpt brushes mapped onto the geometry algorithms above.
+NAMED_BRUSHES = {
+    "draw": ("inflate", 1.0),
+    "clay strips": ("inflate", 1.0),
+    "clay": ("inflate", 1.0),
+    "crease": ("inflate", -1.0),
+    "grab": ("grab", 1.0),
+    "inflate": ("inflate", 1.0),
+    "deflate": ("inflate", -1.0),
+    "scrape": ("flatten", 1.0),
+    "dam standard": ("inflate", -1.0),
+    "layer": ("inflate", 1.0),
+    "smooth": ("smooth", 1.0),
+}
+
+
+def _named_brush(props: dict) -> tuple[str, dict]:
+    name = str(props.get("brush", "")).strip().lower()
+    if name not in NAMED_BRUSHES:
+        raise CommandError("E_BAD_ARGS",
+                           f"unknown brush {props.get('brush')!r}; use one of "
+                           f"{sorted(NAMED_BRUSHES)}")
+    verb, sign = NAMED_BRUSHES[name]
+    merged = {key: value for key, value in props.items() if key != "brush"}
+    if "strength" in merged:
+        merged["strength"] = float(merged["strength"]) * sign
+    elif verb in ("inflate", "flatten"):
+        merged["strength"] = 0.1 * sign
+    if verb == "flatten" and "normal" not in merged:
+        merged["normal"] = [0.0, 0.0, 1.0]
+    if verb == "grab" and "delta" not in merged:
+        raise CommandError("E_BAD_ARGS", "grab brush needs a delta")
+    if verb == "smooth" and "iterations" not in merged:
+        merged["iterations"] = 1
+    return verb, merged
 
 
 def _mesh(name: str, capped: bool = True) -> Any:
@@ -200,6 +237,30 @@ def _sculpt_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 "space": "object-local",
                 "note": "data writes are not undoable; snapshot with bkit_txn first"}
 
+    if verb == "brush":
+        name, merged = _named_brush(props)
+        outcome = _sculpt_apply(target, obj, name, merged)
+        outcome["brush"] = props["brush"]
+        return outcome
+
+    if verb == "stroke":
+        points = props.get("points")
+        if not isinstance(points, (list, tuple)) or not points:
+            raise CommandError("E_BAD_ARGS", "stroke needs a non-empty points list")
+        for point in points:
+            if not isinstance(point, (list, tuple)) or len(point) != 3:
+                raise CommandError("E_BAD_ARGS", "each point must be three numbers")
+        name, merged = _named_brush(props)
+        total = 0
+        for point in points:
+            step = dict(merged)
+            step["center"] = [float(value) for value in point]
+            outcome = _sculpt_apply(target, obj, name, step)
+            total += int(outcome.get("moved", 0))
+        return {"object": target, "brush": props["brush"], "points": len(points),
+                "moved": total, "stroke": True,
+                "note": "vertex edits are not undoable; snapshot with bkit_txn before sculpting"}
+
     # displace only adds a modifier, so the vertex cap does not apply there
     obj = _mesh(target, capped=verb != "displace")
 
@@ -307,6 +368,10 @@ DOMAINS: dict[str, dict] = {
                         "strength": Float, "falloff": Str},
             "grab": {"center": Vec3, "delta": Vec3, "radius": Float, "falloff": Str},
             "displace": {"texture": Str, "strength": Float, "mid_level": Float, "name": Str},
+            "brush": {"brush": Str, "center": Vec3, "radius": Float, "strength": Float,
+                      "falloff": Str, "delta": Vec3, "normal": Vec3, "iterations": Int},
+            "stroke": {"brush": Str, "points": Any_, "radius": Float, "strength": Float,
+                       "falloff": Str, "delta": Vec3, "normal": Vec3, "iterations": Int},
             "list_brushes": {},
         },
         "no_target_verbs": ("list_brushes",),

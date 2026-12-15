@@ -1,5 +1,13 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 笔刷与权重绘制（脚本方式）
+
+- `sculpt.brush {brush, center, radius, strength, falloff, delta, normal, iterations}`：命名笔刷（Draw、Clay Strips、Crease、Grab、Inflate、Deflate、Scrape、Dam Standard、Layer、Smooth）映射到现有几何算法。
+- `sculpt.stroke {brush, points, radius, strength, ...}`：沿路径逐点应用命名笔刷。
+- `data.weight_brush {name, center, radius, weight, strength, falloff}`：球体衰减刷权重（smooth/linear/sphere/root/sharp/constant）。
+- `data.weight_smooth` / `weight_normalize` / `weight_clean` / `weight_limit_total`：权重平滑、归一化、清理、限制影响数。
+- 动词 269 → 276；单测 753 项通过（新增 5 项 `tests/test_sculpt_weight.py`）；真机 `tests/blender_sculpt_weight_check.py` 在 Blender 5.3.0 通过。
+
 ## 未发布 · 2026-12-15 · 能力补齐（技能卡缺口反推）
 
 - io：`export` / `import` 支持 `usd`、`alembic`；`options` 透传导出器参数；`objects` 只导出指定对象。

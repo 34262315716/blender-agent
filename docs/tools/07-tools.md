@@ -294,6 +294,7 @@
 - **渲染** `render.set {passes, denoising, file_format}`；`scene.set {view_transform, look, exposure, gamma, file_format}`；`world.set {hdri}`；`camera.*` 传感器/移轴/景深。
 - **动画** `animation.keyframe {interpolation}`、Action 创建/指派/列表、驱动添加/移除/列表、循环检查。
 - **IO** `io.export/import` 支持 usd、alembic；`options` 透传参数；`objects` 只导出指定对象。
+- **笔刷与权重** `sculpt.brush {brush, center, radius, strength, falloff}`、`sculpt.stroke {brush, points, ...}`（命名笔刷）；`data.weight_brush {name, center, radius, weight, strength, falloff}`、`data.weight_smooth`、`data.weight_normalize`、`data.weight_clean`、`data.weight_limit_total`。
 
 ## 返回
 

@@ -122,7 +122,7 @@ ARM_Character
 
 ## 缺口与绕行
 
-- bkit 没有交互式权重绘制；用 `armature.bind {type:"AUTO"}` 自动权重，再用 `data.vgroup_assign` 调整，精细权重需 `bkit_exec` 或手工。
+- 权重用 `armature.bind {type:"AUTO"}` 自动权重，再用 `data.weight_brush {name, center, radius, weight, strength, falloff}` 刷权重，`data.weight_smooth` / `weight_normalize` / `weight_clean` / `weight_limit_total` 清理。
 - 没有 IK/FK 切换和 pole target 专用动词；用 `constraint.add {type:"IK",...}` 加约束，属性通过 `*` 传入。
 - 驱动用 `animation.driver_add` / `driver_remove` / `driver_list`。
 - 没有形变测试的专用姿势库；用 `armature.pose_bone` 摆姿势后 `bkit_see` 出图。

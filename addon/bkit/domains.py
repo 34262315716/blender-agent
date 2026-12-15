@@ -3363,6 +3363,114 @@ def _data_props(obj: Any) -> dict:
     return {key: obj[key] for key in obj.keys() if key != "_RNA_UI"}
 
 
+WEIGHT_FALLOFFS = ("smooth", "linear", "sphere", "root", "sharp", "constant")
+
+
+def _weight_falloff(kind: str, t: float) -> float:
+    if kind == "smooth":
+        return 1.0 - (3.0 * t * t - 2.0 * t * t * t)
+    if kind == "linear":
+        return 1.0 - t
+    if kind == "sphere":
+        return math.sqrt(max(0.0, 1.0 - t * t))
+    if kind == "root":
+        return math.sqrt(max(0.0, 1.0 - t))
+    if kind == "sharp":
+        return (1.0 - t) ** 2
+    return 1.0
+
+
+def _weight_apply(obj: Any, verb: str, props: dict) -> dict:
+    mesh = getattr(obj, "data", None)
+    if mesh is None or getattr(obj, "type", "") != "MESH":
+        raise CommandError("E_BAD_ARGS", f"{obj.name!r} is not a MESH")
+    groups = getattr(obj, "vertex_groups", None)
+    if groups is None:
+        raise CommandError("E_BAD_ARGS", f"{obj.name!r} has no vertex groups")
+    if verb == "weight_brush":
+        name = str(props["name"])
+        group = groups.get(name)
+        if group is None:
+            raise CommandError("E_NOT_FOUND", f"no vertex group {name!r}")
+        center = props["center"]
+        if not isinstance(center, (list, tuple)) or len(center) != 3:
+            raise CommandError("E_BAD_ARGS", "center must be three numbers")
+        radius = float(props["radius"])
+        if radius <= 0.0:
+            raise CommandError("E_BAD_ARGS", "radius must be positive")
+        target = float(props.get("weight", 1.0))
+        strength = float(props.get("strength", 1.0))
+        for label, value in (("weight", target), ("strength", strength)):
+            if not 0.0 <= value <= 1.0:
+                raise CommandError("E_BAD_ARGS", f"{label} must be between 0 and 1")
+        kind = str(props.get("falloff", "smooth")).lower()
+        if kind not in WEIGHT_FALLOFFS:
+            raise CommandError("E_BAD_ARGS",
+                               f"falloff must be one of {list(WEIGHT_FALLOFFS)}")
+        changed = 0
+        for vertex_index, vertex in enumerate(mesh.vertices):
+            co = vertex.co
+            dx = float(co[0]) - float(center[0])
+            dy = float(co[1]) - float(center[1])
+            dz = float(co[2]) - float(center[2])
+            distance = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if distance > radius:
+                continue
+            weight = _weight_falloff(kind, distance / radius)
+            try:
+                current = float(group.weight(vertex_index))
+            except (RuntimeError, AttributeError):
+                current = 0.0
+            new_weight = current + (target - current) * strength * weight
+            group.add([vertex_index], new_weight, "REPLACE")
+            changed += 1
+        return {"object": obj.name, "group": group.name, "changed": changed,
+                "weight": target, "strength": strength, "falloff": kind}
+    view_layer = bpy.context.view_layer
+    objects = getattr(view_layer, "objects", None)
+    if objects is not None:
+        try:
+            objects.active = obj
+        except (AttributeError, TypeError):
+            pass
+    try:
+        obj.select_set(True)
+    except (AttributeError, RuntimeError):
+        pass
+    if verb == "weight_smooth":
+        name = props.get("name")
+        group = groups.get(name) if name else getattr(groups, "active", None)
+        if group is None:
+            raise CommandError("E_NOT_FOUND", f"no vertex group named {name!r}")
+        bpy.ops.object.mode_set(mode="WEIGHT_PAINT")
+        try:
+            try:
+                groups.active = group
+            except (AttributeError, TypeError):
+                pass
+            result = bpy.ops.object.vertex_group_smooth(
+                group_select_mode="ACTIVE", factor=float(props.get("factor", 0.5)),
+                repeat=int(props.get("repeat", 1)), expand=float(props.get("expand", 0.0)))
+        finally:
+            bpy.ops.object.mode_set(mode="OBJECT")
+        if "FINISHED" not in result:
+            raise CommandError("E_OPERATOR", f"weight smooth failed: {result}")
+        return {"object": obj.name, "group": group.name, "smoothed": True}
+    if verb == "weight_normalize":
+        result = bpy.ops.object.vertex_group_normalize_all(
+            group_select_mode="ALL", lock_active=bool(props.get("lock_active", False)))
+    elif verb == "weight_clean":
+        result = bpy.ops.object.vertex_group_clean(
+            group_select_mode="ALL", limit=float(props.get("limit", 0.01)),
+            keep_single=bool(props.get("keep_single", False)))
+    else:
+        result = bpy.ops.object.vertex_group_limit_total(
+            group_select_mode="ALL", limit=int(props.get("limit", 4)))
+    if "FINISHED" not in result:
+        raise CommandError("E_OPERATOR", f"{verb} failed: {result}")
+    return {"object": obj.name, "done": verb}
+
+
 def _data_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     """Datablock-level edits that are not geometry: custom properties on the
     object, vertex groups and shape keys."""
@@ -3484,6 +3592,9 @@ def _data_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         for index in targets:
             attr.data[index].color = rgba
         return {"object": obj.name, "name": attr.name, "set": len(targets), "color": rgba}
+    if verb in ("weight_normalize", "weight_clean", "weight_limit_total", "weight_smooth",
+                "weight_brush"):
+        return _weight_apply(obj, verb, props)
     raise CommandError("E_BAD_ARGS", f"unsupported data verb {verb!r}")
 
 
@@ -3803,6 +3914,12 @@ DOMAINS: dict[str, dict] = {
             "color_create": {"name": Str, "domain": Str, "data_type": Str},
             "color_set": {"name": Str, "color": Any_, "indices": Any_},
             "color_remove": {"name": Str},
+            "weight_normalize": {"lock_active": Bool},
+            "weight_clean": {"limit": Float, "keep_single": Bool},
+            "weight_limit_total": {"limit": Int},
+            "weight_smooth": {"name": Str, "factor": Float, "repeat": Int, "expand": Float},
+            "weight_brush": {"name": Str, "center": Vec3, "radius": Float, "weight": Float,
+                             "strength": Float, "falloff": Str},
         },
         "apply": _data_apply,
     },

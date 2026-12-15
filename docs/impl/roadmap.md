@@ -4,9 +4,9 @@
 
 ## 规模
 
-- 41 个域、269 个动词、13 个 MCP 工具。
+- 41 个域、276 个动词、13 个 MCP 工具。
 - 技能卡 106 张：51 张流程/技术卡 + 55 张风格卡（来自 arjun988/blender-skills，MIT）。
-- 748 项单元测试通过；36 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
+- 753 项单元测试通过；37 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
 - 目标宿主：Blender 5.3.0（`E:\program\BLENDER\blender.exe`）。
 
 ## 域清单
