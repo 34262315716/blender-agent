@@ -304,11 +304,11 @@
 - **`bkit_focus`**：`{"object": "Chair"}` 锁定当前物体；`{"finish": true}` 释放；不带参数查询。`object.create` 成功后自动锁定新物体；锁定时对其它物体的编辑返回 `E_CONFLICT`（提示先 finish）。`bkit_txn` 一次最多创建一个物体。同一物体可以连续多次编辑/查询（PTC 同一程序里多次工具调用）。
 - **`bkit_see view=angles`**：正交多视角拼图（默认 iso/front/right/top），`object` 必填，`angles` 可选 front/back/left/right/top/bottom/iso/iso_back，`shading` 可选 solid/clay/material/wireframe/rendered；`width`/`height` 是单格大小（64..1024），输出为两列拼图 PNG。借用 rust-blender-mcp 的 look 视角思路。
 
-- **多物体取景** \`bkit_see {objects: [names]}\`：把多个网格一起框进同一张图（联合包围盒），不能和 object/camera 同用。
-- **按区域选区** \`mesh.select {box: {min, max}}\`：只选局部空间包围盒内的顶点/边/面（边面要求所有顶点都在盒内），可与显式索引列表叠加。
-- **环切返回环线** \`meshx.loop_cut\` 现在返回 \`ring_verts\` / \`ring_edges\` 索引，可直接传给 \`mesh.select\` 或 \`mesh.transform\`。
-- **按轴拖拽/缩放** \`mesh.transform {verts, offset: [dx,dy,dz], scale: [sx,sy,sz]}\`：不用手写 4x4 矩阵，缩放围绕 center（默认选中顶点质心）。
-- **\`bkit_query object get\`** 增加 \`mode\` 字段（OBJECT/EDIT）。
+- **多物体取景** `bkit_see {objects: [names]}`：把多个网格一起框进同一张图（联合包围盒），不能和 object/camera 同用。
+- **按区域选区** `mesh.select {box: {min, max}}`：只选局部空间包围盒内的顶点/边/面（边面要求所有顶点都在盒内），可与显式索引列表叠加。
+- **环切返回环线** `meshx.loop_cut` 现在返回 `ring_verts` / `ring_edges` 索引，可直接传给 `mesh.select` 或 `mesh.transform`。
+- **按轴拖拽/缩放** `mesh.transform {verts, offset: [dx,dy,dz], scale: [sx,sy,sz]}`：不用手写 4x4 矩阵，缩放围绕 center（默认选中顶点质心）。
+- **`bkit_query object get`** 增加 `mode` 字段（OBJECT/EDIT）。
 
 ## 返回
 

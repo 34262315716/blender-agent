@@ -2,7 +2,7 @@
 
 ## 未发布 · 2026-12-16 · 环线工作流与取景能力
 
-- \`meshx.loop_cut\` 返回环线索引（ring_verts/ring_edges）；\`mesh.transform\` 支持 \`offset\`/\`scale\` 三轴参数（无需手写矩阵）；\`mesh.select\` 支持 \`box\` 局部包围盒选区；\`bkit_see\` 支持 \`objects\` 多物体联合取景；object get 返回 mode。
+- `meshx.loop_cut` 返回环线索引（ring_verts/ring_edges）；`mesh.transform` 支持 `offset`/`scale` 三轴参数（无需手写矩阵）；`mesh.select` 支持 `box` 局部包围盒选区；`bkit_see` 支持 `objects` 多物体联合取景；object get 返回 mode。
 - 焦点锁修复：材质数据块动词（create/duplicate/remove）不再被误拦。
 
 ## 未发布 · 2026-12-16 · 单物体聚焦锁与多视角预览
