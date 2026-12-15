@@ -18,9 +18,11 @@ tools: bkit_query bkit_edit bkit_verify bkit_see
 ## 流程
 
 ```text
-白模布局 → 模块装配 → 布景
+逐件完成 → 模块装配 → 布景
   → 灯光体积 → 相机 → QA → 可见性优化
 ```
+
+组装前每个模块应已单独完成并自检；不要拿粗模来组装。
 
 bkit 动词：`collection.create {parent}` / `collection.assign {objects}` / `collection.move` / `collection.unlink` / `collection.set_visible` / `collection.list` / `collection.delete`；对象用 `object.create` / `object.duplicate {linked}` / `transform.set` / `object.parent`。
 
@@ -49,7 +51,7 @@ COL_Trash / COL_Ref
 
 ## 布局规则
 
-1. 先做灰模尺度与导航
+1. 先确认每个模块已单独完成并自检（不是粗模）
 2. 模块化套件对齐网格
 3. 布景时隐藏重集合
 4. 世界原点有意义（关卡零点）

@@ -108,6 +108,7 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 - 比例一致：`dimensions` 与场景尺度对得上（别做出 10 m 的蘑菇）
 - 顶部/底部不悬空：`bkit_verify location` 抽查 z
 - `bkit_see` 全景图无互相穿插
+- 每个模型做完再放下一个，最后统一组装（不要先搭全场景粗模）
 
 ## 常见坑
 
