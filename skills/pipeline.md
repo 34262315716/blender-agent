@@ -28,6 +28,17 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 - **参考图先分块**：用 `python scripts/crop_reference.py <大图> --grid 3x3 --out <目录>` 或 `--box x0,y0,x1,y1 --name 门` 裁出局部图，边看局部图边做；不要指望一张大图吃下所有细节。
 - **参考图不清晰时**：按现实逻辑、比例和风格合理推断细节（例如门把手的形状、铰链位置），并在交付说明里标注哪些是推断的。
 
+### 修正循环（每个物体的工作循环）
+
+每个物体按这个循环反复做，直到和参考图对得上：
+
+1. **看**：读该物体的局部参考图（`scripts/crop_reference.py` 裁出来的），看清形状、比例、细节、材质
+2. **想**：列出这个物体要用的 bkit 工具/动词和搭配顺序（如 object.create → mesh.extrude → mesh.bevel → modifier.add → material.create/assign）
+3. **做**：用 `bkit_edit` / `bkit_txn` 按顺序执行一系列动作
+4. **看**：`bkit_see object=<名字>` 出图（或 `bkit_verify` 量尺寸）
+5. **对比**：和参考图逐项对比，列出差距（比例、轮廓、细节、材质）
+6. **继续**：按差距修正/补细节，再回到第 4 步；直到通过才做下一个物体
+
 ### 0. 参考图分析（动手前必须写）
 
 先把图看懂再动 Blender，写一份简短分析：
