@@ -588,11 +588,31 @@ def _see_angles(args: dict) -> dict:
     if not (64 <= width <= 1024 and 64 <= height <= 1024):
         raise CommandError("E_BAD_ARGS", "width and height must be within 64..1024")
     focus_name = args.get("object")
-    if not isinstance(focus_name, str) or not focus_name.strip():
-        raise CommandError("E_BAD_ARGS", "view=angles needs object (the mesh to frame)")
-    focus = bpy.data.objects.get(focus_name.strip())
-    if focus is None:
-        raise CommandError("E_NOT_FOUND", f"no object named {focus_name!r}")
+    angle_names = args.get("objects")
+    if angle_names is not None:
+        if args.get("object") is not None:
+            raise CommandError("E_BAD_ARGS", "pass either object or objects, not both")
+        if not isinstance(angle_names, (list, tuple)) or not angle_names or len(angle_names) > 32:
+            raise CommandError("E_BAD_ARGS", "objects must be a non-empty list of up to 32 names")
+        focus_objects = []
+        for raw in angle_names:
+            if not isinstance(raw, str) or not raw.strip():
+                raise CommandError("E_BAD_ARGS", "objects entries must be non-empty object names")
+            found = bpy.data.objects.get(raw.strip())
+            if found is None:
+                raise CommandError("E_NOT_FOUND", f"no object named {raw!r}")
+            if found.type != "MESH":
+                raise CommandError("E_BAD_ARGS", f"{raw!r} is {found.type}, not a MESH")
+            focus_objects.append(found.name)
+    elif isinstance(focus_name, str) and focus_name.strip():
+        found = bpy.data.objects.get(focus_name.strip())
+        if found is None:
+            raise CommandError("E_NOT_FOUND", f"no object named {focus_name!r}")
+        if found.type != "MESH":
+            raise CommandError("E_BAD_ARGS", f"{focus_name!r} is {found.type}, not a MESH")
+        focus_objects = [found.name]
+    else:
+        raise CommandError("E_BAD_ARGS", "view=angles needs object or objects (the mesh to frame)")
     angles = args.get("angles") or ["iso", "front", "right", "top"]
     if not isinstance(angles, (list, tuple)) or not angles or len(angles) > 8:
         raise CommandError("E_BAD_ARGS", "angles must be a non-empty list of up to 8 names")
@@ -615,7 +635,21 @@ def _see_angles(args: dict) -> dict:
 
     from mathutils import Vector
 
-    bounds = Assembly().bounds(focus.name)
+    if len(focus_objects) == 1:
+        bounds = Assembly().bounds(focus_objects[0])
+    else:
+        assembly = Assembly()
+        union = None
+        for item_name in focus_objects:
+            item_bounds = assembly.bounds(item_name)
+            if union is None:
+                union = {"min": list(item_bounds["min"]), "max": list(item_bounds["max"])}
+            else:
+                union["min"] = [min(a, b) for a, b in zip(union["min"], item_bounds["min"])]
+                union["max"] = [max(a, b) for a, b in zip(union["max"], item_bounds["max"])]
+        union["size"] = [b - a for a, b in zip(union["min"], union["max"])]
+        union["center"] = [(a + b) / 2.0 for a, b in zip(union["min"], union["max"])]
+        bounds = union
     center = Vector([float(value) for value in bounds["center"]])
     size = [float(value) for value in bounds["size"]]
     corners = [center + Vector((sx * size[0] * 0.5, sy * size[1] * 0.5, sz * size[2] * 0.5))
@@ -781,7 +815,7 @@ def _see_angles(args: dict) -> dict:
         "height": sheet_h,
         "camera": shown,
         "engine": saved["engine"] if (shading == "rendered" and not engine) else ("BLENDER_WORKBENCH" if shading != "rendered" else engine),
-        "object": focus.name,
+        "objects": focus_objects,
         "angles": cleaned,
         "shading": shading,
         "tile": {"width": width, "height": height},
