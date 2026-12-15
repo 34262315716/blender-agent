@@ -16,6 +16,7 @@ from typing import Any
 
 import bpy
 
+from bkit import session
 from bkit.protocol import CommandError
 
 Str = "str"
@@ -359,6 +360,7 @@ def _geometry_nodes_apply(target: str, obj: Any, verb: str, props: dict) -> dict
                 "E_BAD_ARGS",
                 f"{obj.name!r} cannot take a nodes modifier: {exc}") from exc
         modifier.node_group = tree
+        session.modifier_changed(obj)
         return {"object": obj.name, "modifier": modifier.name, "group": tree.name,
                 "existing": False}
 

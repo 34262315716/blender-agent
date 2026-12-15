@@ -27,6 +27,7 @@ from typing import Any
 
 import bpy
 
+from bkit import session
 from bkit.protocol import CommandError
 
 Vec3 = "vec3"
@@ -668,6 +669,7 @@ def _collision(props: dict) -> dict:
         except (TypeError, ValueError) as exc:
             raise CommandError("E_BAD_ARGS", f"cannot set {attribute}: {exc}") from exc
         applied.append(attribute)
+    session.modifier_changed(obj)
     return {"object": obj.name, "enabled": True, "created": created, "modifier": modifier.name,
             "set": applied, "damping": float(getattr(settings, "damping", 0.0)),
             "thickness_outer": float(getattr(settings, "thickness_outer", 0.02))}
@@ -747,6 +749,7 @@ def _fluid(props: dict) -> dict:
         except (TypeError, ValueError) as exc:
             raise CommandError("E_BAD_ARGS", f"cannot set {key}: {exc}") from exc
         applied.append(key)
+    session.modifier_changed(obj)
     return {"object": obj.name, "created": created, "type": kind, "settings": applied,
             "modifier": modifier.name}
 
@@ -976,6 +979,7 @@ def _particles_create(props: dict) -> dict:
             system.seed = int(props["seed"])
     except (TypeError, ValueError, AttributeError) as exc:
         raise CommandError("E_BAD_ARGS", f"cannot configure the particle system: {exc}") from exc
+    session.modifier_changed(obj)
     return {"object": obj.name, "system": system.name, "settings": settings.name,
             "type": settings.type, "count": int(settings.count), "modifier": modifier.name}
 

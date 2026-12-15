@@ -6,6 +6,36 @@ from bkit.protocol import CommandError
 
 _edited = False
 _reload = None
+_modifier_rev: dict = {}
+_modifier_seen: dict = {}
+
+
+def _modifier_key(obj):
+    uid = getattr(obj, "session_uid", None)
+    return (obj.name, uid if uid is not None else id(obj))
+
+
+def modifier_changed(obj):
+    """Record a stack change: apply must wait until the result is viewed."""
+    key = _modifier_key(obj)
+    _modifier_rev[key] = _modifier_rev.get(key, 0) + 1
+
+
+def modifier_seen(obj):
+    """Record that the current modifier result of obj was just viewed."""
+    key = _modifier_key(obj)
+    _modifier_seen[key] = _modifier_rev.get(key, 0)
+
+
+def require_modifier_seen(obj):
+    """Reject modifier.apply after an unseen stack change."""
+    key = _modifier_key(obj)
+    revision = _modifier_rev.get(key, 0)
+    if _modifier_seen.get(key, -1) < revision:
+        raise CommandError(
+            "E_CONFLICT",
+            f"modifier stack of {obj.name!r} changed since it was last viewed; "
+            f"view the result first with bkit_see object={obj.name!r}")
 
 
 def is_dirty():
@@ -55,6 +85,8 @@ def loaded(_path):
     global _edited, _reload
     _edited = False
     _reload = None
+    _modifier_rev.clear()
+    _modifier_seen.clear()
 
 
 def register():

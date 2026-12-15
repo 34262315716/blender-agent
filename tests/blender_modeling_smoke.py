@@ -11,7 +11,7 @@ import bpy
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "addon"))
 
-from bkit import commands  # noqa: E402
+from bkit import commands, session  # noqa: E402
 
 FAILED = 0
 
@@ -51,6 +51,7 @@ check("dimensions kept", all(abs(a - b) < 1e-4 for a, b in zip(before, after)),
 print("== P0: apply modifier ==")
 v0 = len(cube.data.vertices)
 call("SmokeCube", "modifier", "add", {"type": "SUBSURF", "levels": 1, "render_levels": 1})
+session.modifier_seen(cube)  # the bkit_see path is covered by blender_modifier_guard_check.py
 r = call("SmokeCube", "modifier", "apply", {"name": r_name} if False else {"name": cube.modifiers[0].name if len(cube.modifiers) else "Subdivision"})
 v1 = len(cube.data.vertices)
 check("subsurf applied", v1 > v0, "verts %d -> %d" % (v0, v1))

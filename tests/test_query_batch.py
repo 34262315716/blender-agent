@@ -35,6 +35,16 @@ class CatalogTest(unittest.TestCase):
                             self.assertIn(name, entry["example"]["props"])
         self.assertEqual(covered, set(domains.DOMAINS))
 
+    def test_every_verb_has_an_example_and_parameter_descriptions(self):
+        for domain, data in domains.DOMAINS.items():
+            for verb in data["verbs"]:
+                key = f"{domain}.{verb}"
+                with self.subTest(key=key):
+                    entry = domains.catalog(domain, verb)
+                    self.assertIn("example", entry, key)
+                    for name, spec in entry["parameters"].items():
+                        self.assertIn("description", spec, f"{key}.{name}")
+
     def test_hints_match_registered_parameters(self):
         for table in (catalog_help._OPTIONS, catalog_help._DEFAULTS, catalog_help._REQUIRED):
             for key, fields in table.items():

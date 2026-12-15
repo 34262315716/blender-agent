@@ -1,5 +1,12 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 修改器先看后应用门禁 + catalog 补全
+
+- `modifier.add` / `set` / `remove` / `move` 以及 `physics.collision`、`physics.fluid`、`particles.create`、`sculpt.displace`、`geometry_nodes.assign` 成功后会标记该对象的修改器栈已变更；未查看时 `modifier.apply` 返回 `E_CONFLICT`，提示用 `bkit_see object=<名字>`。
+- `bkit_see` 新增 `object` 参数：按求值后的世界包围盒自动取景（临时相机，渲染后删除；不需要场景相机，不能与 `camera` 同用）；成功渲染后解除该对象的门禁。
+- `catalog_help.py` 补齐 249 个动词的全部参数说明（原缺 99 个动词共 209 个参数位）和全部动词的 `example`（原缺 182 个）。
+- 单测 734 项通过（新增 5 项）；真机 `tests/blender_modifier_guard_check.py` 在 Blender 5.3.0 通过。
+
 ## 未发布 · 2026-12-14 · file.quit 关闭指令
 
 - `file` 域新增 `quit {discard_unsaved}`：回执发出后关闭 Blender；有未保存工作时必须显式 `discard_unsaved=true`，想保留先 `file.save` / `file.save_as`。`operator.call wm.quit_blender` 仍保持禁止。

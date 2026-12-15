@@ -2114,9 +2114,20 @@ class FakeImageList(FakeNamedList):
         return image
 
 
+class FakeCameraData:
+    def __init__(self, name):
+        self.name = name
+        self.lens = 50.0
+        self.sensor_width = 36.0
+        self.sensor_height = 24.0
+        self.clip_start = 0.1
+        self.clip_end = 100.0
+
+
 class FakeData:
     def __init__(self):
         self.objects = FakeObjectList()
+        self.cameras = FakeNamedList(FakeCameraData)
         self.images = FakeImageList(FakeImage)
         self.meshes = FakeMeshList(FakeMesh)
         self.materials = FakeNamedList(FakeMaterial)

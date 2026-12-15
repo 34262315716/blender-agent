@@ -485,6 +485,36 @@ def _see_samples(scene: Any, value: Any) -> None:
     raise CommandError("E_BAD_ARGS", f"render engine {engine!r} has no samples setting")
 
 
+_SEE_LENS = 50.0
+_SEE_SENSOR = 36.0
+
+
+def _frame_camera(bounds: dict, width: int, height: int):
+    """Return (location, euler, distance) for a 3/4 view fitting world bounds."""
+    center = [float(value) for value in bounds["center"]]
+    size = [float(value) for value in bounds["size"]]
+    radius = 0.5 * math.sqrt(sum(value * value for value in size))
+    if radius <= 1e-9:
+        radius = 0.5
+    if width >= height:
+        fov_width = 2.0 * math.atan(_SEE_SENSOR / (2.0 * _SEE_LENS))
+        fov_height = 2.0 * math.atan(_SEE_SENSOR * (height / width) / (2.0 * _SEE_LENS))
+    else:
+        fov_height = 2.0 * math.atan(_SEE_SENSOR / (2.0 * _SEE_LENS))
+        fov_width = 2.0 * math.atan(_SEE_SENSOR * (width / height) / (2.0 * _SEE_LENS))
+    fov = min(fov_width, fov_height)
+    distance = radius / math.sin(fov / 2.0) * 1.15
+    direction = (1.0, -1.2, 0.8)
+    length = math.sqrt(sum(value * value for value in direction))
+    dx, dy, dz = (value / length for value in direction)
+    location = (center[0] + dx * distance, center[1] + dy * distance,
+                center[2] + dz * distance)
+    horizontal = math.hypot(dx, dy)
+    pitch = math.atan2(horizontal, dz)
+    yaw = math.atan2(dx, -dy) if horizontal > 1e-9 else 0.0
+    return location, (pitch, 0.0, yaw), distance
+
+
 def cmd_see(args: dict) -> dict:
     """Render a camera to a PNG (base64, or written to args.path)."""
     import base64
@@ -498,6 +528,19 @@ def cmd_see(args: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "width and height must be integers")
     if not (64 <= width <= 2048 and 64 <= height <= 2048):
         raise CommandError("E_BAD_ARGS", "width and height must be within 64..2048")
+    focus = None
+    focus_name = args.get("object")
+    if focus_name is not None:
+        if not isinstance(focus_name, str) or not focus_name.strip():
+            raise CommandError("E_BAD_ARGS", "object must be a non-empty object name")
+        if args.get("camera") is not None:
+            raise CommandError("E_BAD_ARGS", "pass either camera or object, not both")
+        name = focus_name.strip()
+        focus = bpy.data.objects.get(name)
+        if focus is None:
+            raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+        if focus.type != "MESH":
+            raise CommandError("E_BAD_ARGS", f"{name!r} is {focus.type}, not a MESH")
     camera = _see_camera(args.get("camera"))
     engine = _see_engine(scene, args.get("engine"))
     samples = args.get("samples")
@@ -507,7 +550,7 @@ def cmd_see(args: dict) -> dict:
         directory = os.path.dirname(out_path)
         if directory and not os.path.isdir(directory):
             raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
-    if camera is None and scene.camera is None:
+    if camera is None and focus is None and scene.camera is None:
         raise CommandError("E_NOT_FOUND", "scene has no active camera")
     eevee = getattr(scene, "eevee", None)
     cycles = getattr(scene, "cycles", None)
@@ -524,7 +567,23 @@ def cmd_see(args: dict) -> dict:
     }
     temporary = ""
     data = b""
+    auto_camera = None
+    auto_data = None
+    shown_camera = None
     try:
+        if focus is not None:
+            location, rotation, distance = _frame_camera(
+                Assembly().bounds(focus.name), width, height)
+            auto_data = bpy.data.cameras.new("__bkit_see_camera")
+            auto_camera = bpy.data.objects.new("__bkit_see_camera", auto_data)
+            auto_camera.location = location
+            auto_camera.rotation_mode = "XYZ"
+            auto_camera.rotation_euler = rotation
+            auto_data.lens = _SEE_LENS
+            auto_data.clip_start = max(0.01, distance * 0.001)
+            auto_data.clip_end = max(100.0, distance * 4.0)
+            scene.collection.objects.link(auto_camera)
+            camera = auto_camera
         scene.render.resolution_x = width
         scene.render.resolution_y = height
         scene.render.resolution_percentage = 100
@@ -545,6 +604,7 @@ def cmd_see(args: dict) -> dict:
         bpy.ops.render.render(write_still=True)
         with open(written, "rb") as stream:
             data = stream.read()
+        shown_camera = (camera or saved["camera"]).name
     finally:
         scene.render.resolution_x = saved["x"]
         scene.render.resolution_y = saved["y"]
@@ -562,15 +622,23 @@ def cmd_see(args: dict) -> dict:
                 os.unlink(temporary)
             except OSError:
                 pass
+        if auto_camera is not None:
+            bpy.data.objects.remove(auto_camera, do_unlink=True)
+        if auto_data is not None:
+            bpy.data.cameras.remove(auto_data)
     if not data.startswith(b"\x89PNG"):
         raise CommandError("E_INTERNAL", "render did not produce a PNG")
+    if focus is not None:
+        session.modifier_seen(focus)
     result = {
         "bytes": len(data),
         "width": width,
         "height": height,
-        "camera": (camera or saved["camera"]).name,
+        "camera": shown_camera,
         "engine": saved["engine"] if not engine else engine,
     }
+    if focus is not None:
+        result["object"] = focus.name
     if samples is not None:
         result["samples"] = samples
     if out_path:

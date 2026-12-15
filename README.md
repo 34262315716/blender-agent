@@ -2,7 +2,7 @@
 
 让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
-> 2026-12-14 · **bkit 0.2.0 / 41 个域 / 729 个单元测试 / 13 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/07-tools.md)。
+> 2026-12-15 · **bkit 0.2.0 / 41 个域 / 734 个单元测试 / 13 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/07-tools.md)。
 
 ## 为什么重造
 

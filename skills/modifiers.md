@@ -95,6 +95,8 @@ bkit_edit target=骨架 domain=modifier verb=add props={"type":"SKIN"}
 5. 确认后才 modifier.apply                            # 烘焙，不可逆
 ~~~
 
+> **工具会拦住没看就应用**：修改器栈一变（add/set/move/remove，以及物理碰撞、流体、粒子、置换、几何节点指派加的修改器），直接 `modifier.apply` 会返回 `E_CONFLICT`。用 `bkit_see` 传 `object=<对象名>` 自动取景出图（不用先摆相机），成功后才会放行；之后再改一次栈就要再看一次。只传 `camera` 不会解除门禁。
+
 什么时候**必须**应用：要继续挤面/改顶点（mesh 动词只作用于原始网格）、要交付烘焙结果、要单独调阵列里的某一片。
 什么时候**不该**应用：还在试参数、还要改栈顺序、只是想让视图变快（用 `show_viewport` 关掉即可）。
 

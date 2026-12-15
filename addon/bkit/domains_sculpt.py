@@ -20,6 +20,7 @@ from typing import Any
 
 import bpy
 
+from bkit import session
 from bkit.protocol import CommandError
 
 Str = "str"
@@ -213,6 +214,7 @@ def _sculpt_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         modifier.texture = texture
         modifier.strength = _float(props, "strength", 1.0)
         modifier.mid_level = _float(props, "mid_level", 0.5)
+        session.modifier_changed(obj)
         return {"object": obj.name, "modifier": modifier.name, "texture": texture.name,
                 "strength": modifier.strength, "mid_level": modifier.mid_level,
                 "non_destructive": True,

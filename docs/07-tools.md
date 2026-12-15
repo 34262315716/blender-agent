@@ -11,7 +11,7 @@
 | `bkit_edit` | 单对象 × 单动词写 | ✅ P0 |
 | `bkit_txn` | 批量 ≤32 步，默认预检，成功后可一次撤销 | ✅ P0 |
 | `bkit_verify` | 按判据验收 | ✅ P0 |
-| `bkit_see` | 相机渲染回传 PNG | ✅ P0 |
+| `bkit_see` | 相机渲染回传 PNG；传 `object` 时自动取景 | ✅ P0 |
 | `bkit_instances` | 列出在线实例、进程 ID、端口和文件路径 | 客户端 |
 | `bkit_use` | 为后续 MCP 调用选择 Blender 实例 | 客户端 |
 | `bkit_launch` | 查找 blender.exe 并启动 Blender（自动启用 bkit），等待桥接就绪 | 客户端 |
@@ -149,6 +149,12 @@
 用场景相机渲染成 PNG 返回 base64；渲染后恢复原本的分辨率与格式。320×240 实测 1.34 秒、48KB，属于同步阻塞，后续要作业化。
 
 可选用 `camera`（对象名，须是 CAMERA）、`engine`（按 `scene.render.engine` 的枚举校验）、`samples`（EEVEE 写 `taa_render_samples`，CYCLES 写 `cycles.samples`）、`path`（绝对路径；给了就写文件，返回 `{"path","bytes","mtime"}` 而不是 base64）。渲染后相机、引擎、采样、分辨率、格式、filepath 全部还原。
+
+传 `object`（网格对象名）时按求值后的世界包围盒自动取景：临时建相机、三分之四视角，渲染后删除，不需要场景相机，也不能与 `camera` 同时传。渲染成功后该对象的修改器栈会被标记为已查看。
+
+## modifier 观看门禁
+
+`modifier.add` / `set` / `remove` / `move` 成功后会记录该对象的修改器栈变更；其他会添加修改器的动词（`physics.collision`、`physics.fluid`、`particles.create`、`sculpt.displace`、`geometry_nodes.assign`）同样记录。此后直接执行 `modifier.apply` 会返回 `E_CONFLICT`，错误消息提示用 `bkit_see object=<名字>` 查看效果。`bkit_see` 渲染成功后解除；之后再改一次栈就需要再看一次。状态只在当前 Blender 会话内有效，重新加载文件会清空。
 
 ## 域表
 

@@ -176,13 +176,14 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render.",
+        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "width": {"type": "integer"},
                 "height": {"type": "integer"},
                 "camera": {"type": "string"},
+                "object": {"type": "string", "description": "Mesh object to auto-frame. Cannot be combined with camera. A successful render marks its modifier stack as viewed."},
                 "engine": {"type": "string"},
                 "samples": {"type": "integer"},
                 "path": {"type": "string"},

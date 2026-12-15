@@ -728,25 +728,30 @@ def _modifier_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         except Exception:
             obj.modifiers.remove(modifier)
             raise
+        session.modifier_changed(obj)
         return {"name": modifier.name, "type": modifier.type, "set": applied,
                 "refs": refs, "normalized": notes}
     modifier = _modifier_find(obj, name)
     if verb == "set":
         settings, notes, refs = _modifier_settings(modifier.type, modifier.name, props)
         applied = _set_props(modifier, settings, set())
+        session.modifier_changed(obj)
         return {"name": modifier.name, "type": modifier.type, "set": applied,
                 "refs": refs, "normalized": notes}
     if verb == "apply":
+        session.require_modifier_seen(obj)
         return _apply_modifier(obj, modifier)
     if verb == "remove":
         removed = modifier.name
         obj.modifiers.remove(modifier)
+        session.modifier_changed(obj)
         return {"removed": removed}
     if verb == "move":
         index = props.pop("index", None)
         if not isinstance(index, int):
             raise CommandError("E_BAD_ARGS", "move needs an integer index")
         obj.modifiers.move(list(obj.modifiers).index(modifier), index)
+        session.modifier_changed(obj)
         return {"name": modifier.name, "index": index}
     raise CommandError("E_BAD_ARGS", f"unsupported modifier verb {verb!r}")
 

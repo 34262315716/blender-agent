@@ -56,6 +56,7 @@ class AssemblyTest(unittest.TestCase):
         self.assertIn("vertices", schemas["bkit_query"]["what"]["enum"])
         self.assertIn("mesh_quality", schemas["bkit_query"]["what"]["enum"])
         self.assertIn("surface_relation", schemas["bkit_query"]["what"]["enum"])
+        self.assertIn("object", schemas["bkit_see"])
         fields = schemas["bkit_verify"]["checks"]["items"]["properties"]
         self.assertEqual(set(fields["kind"]["enum"]), set(commands.CHECKS))
         self.assertTrue({"other", "plane_z", "expected", "tolerance",

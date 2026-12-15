@@ -10,6 +10,7 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "addon"))
@@ -20,7 +21,7 @@ import fake_bpy  # noqa: E402
 fake_bpy.install()
 
 import bpy  # noqa: E402  (the fake)
-from bkit import domains, plan  # noqa: E402
+from bkit import commands, domains, plan, session  # noqa: E402
 from bkit.protocol import CommandError  # noqa: E402
 
 
@@ -55,6 +56,7 @@ class ModifierApplyTest(P0TestCase):
     def test_apply_grows_vertices_and_removes_the_modifier(self):
         self.cube()
         call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
+        session.modifier_seen(self.obj("Cube"))
         result = call("Cube", "modifier", "apply", {"name": "Subd"})
         self.assertTrue(result["applied"])
         self.assertEqual(result["name"], "Subd")
@@ -67,6 +69,7 @@ class ModifierApplyTest(P0TestCase):
     def test_apply_array(self):
         self.cube()
         call("Cube", "modifier", "add", {"type": "ARRAY", "name": "Arr", "count": 3})
+        session.modifier_seen(self.obj("Cube"))
         result = call("Cube", "modifier", "apply", {"name": "Arr"})
         self.assertEqual(result["verts_after"], result["verts_before"] * 3)
         self.assertEqual(len(self.obj("Cube").modifiers), 0)
@@ -83,6 +86,7 @@ class ModifierApplyTest(P0TestCase):
         modifier = self.obj("Cube").modifiers[0]
         modifier.show_viewport = False
         modifier.show_render = False
+        session.modifier_seen(self.obj("Cube"))
         with self.assertRaises(CommandError) as caught:
             call("Cube", "modifier", "apply", {"name": "Subd"})
         self.assertEqual(code(caught.exception), "E_FORBIDDEN")
@@ -93,6 +97,7 @@ class ModifierApplyTest(P0TestCase):
         self.cube()
         call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
         self.obj("Cube").data.users = 2
+        session.modifier_seen(self.obj("Cube"))
         with self.assertRaises(CommandError) as caught:
             call("Cube", "modifier", "apply", {"name": "Subd"})
         self.assertEqual(code(caught.exception), "E_CONFLICT")
@@ -100,6 +105,7 @@ class ModifierApplyTest(P0TestCase):
     def test_operator_failure_falls_back_to_data(self):
         self.cube()
         call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
+        session.modifier_seen(self.obj("Cube"))
         original = bpy.ops.object.modifier_apply.handler
         bpy.ops.object.modifier_apply.handler = (
             lambda **kwargs: (_ for _ in ()).throw(RuntimeError("poll failed")))
@@ -117,10 +123,63 @@ class ModifierApplyTest(P0TestCase):
         call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
         self.obj("Cube").select_set(False)
         self.obj("Other").select_set(True)
+        session.modifier_seen(self.obj("Cube"))
         result = call("Cube", "modifier", "apply", {"name": "Subd"})
         self.assertTrue(result["applied"])
         self.assertEqual(len(self.obj("Cube").modifiers), 0)
         self.assertTrue(self.obj("Other").select_get())
+
+    def _bounds(self):
+        return {"min": [-0.5, -0.5, -0.5], "max": [0.5, 0.5, 0.5],
+                "size": [1.0, 1.0, 1.0], "center": [0.0, 0.0, 0.0]}
+
+    def _view(self, name="Cube"):
+        with patch.object(commands, "Assembly") as factory:
+            factory.return_value.bounds.return_value = self._bounds()
+            return commands.cmd_see({"object": name, "width": 64, "height": 64})
+
+    def test_apply_is_refused_until_the_result_is_viewed(self):
+        self.cube()
+        call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
+        with self.assertRaises(CommandError) as caught:
+            call("Cube", "modifier", "apply", {"name": "Subd"})
+        self.assertEqual(code(caught.exception), "E_CONFLICT")
+        self.assertIn("bkit_see", str(caught.exception))
+        self._view()
+        result = call("Cube", "modifier", "apply", {"name": "Subd"})
+        self.assertTrue(result["applied"])
+        self.assertEqual(len(self.obj("Cube").modifiers), 0)
+
+    def test_a_later_stack_change_requires_a_new_view(self):
+        self.cube()
+        call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
+        self._view()
+        call("Cube", "modifier", "set", {"name": "Subd", "levels": 2})
+        with self.assertRaises(CommandError) as caught:
+            call("Cube", "modifier", "apply", {"name": "Subd"})
+        self.assertEqual(code(caught.exception), "E_CONFLICT")
+        self._view()
+        self.assertTrue(call("Cube", "modifier", "apply", {"name": "Subd"})["applied"])
+
+    def test_see_object_removes_the_temporary_camera_and_reports_it(self):
+        self.cube()
+        call("Cube", "modifier", "add", {"type": "SUBSURF", "name": "Subd"})
+        result = self._view()
+        self.assertEqual(result["object"], "Cube")
+        self.assertEqual(result["camera"], "__bkit_see_camera")
+        self.assertIsNone(bpy.data.objects.get("__bkit_see_camera"))
+        self.assertNotIn("__bkit_see_camera", [item.name for item in bpy.data.cameras])
+
+    def test_see_object_validates_the_name_and_camera_exclusion(self):
+        self.cube()
+        with patch.object(commands, "Assembly") as factory:
+            factory.return_value.bounds.return_value = self._bounds()
+            with self.assertRaises(CommandError) as caught:
+                commands.cmd_see({"object": "Ghost"})
+            self.assertEqual(code(caught.exception), "E_NOT_FOUND")
+            with self.assertRaises(CommandError) as caught:
+                commands.cmd_see({"object": "Cube", "camera": "Cam"})
+            self.assertEqual(code(caught.exception), "E_BAD_ARGS")
 
 
 class TransformApplyTest(P0TestCase):
