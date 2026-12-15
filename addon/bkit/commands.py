@@ -236,16 +236,19 @@ def _query_one(args: dict, cache: dict) -> dict:
             raise CommandError("E_BAD_ARGS", "props must be an object")
         if props.get("geometry"):
             return domains_mesh_editing.element_geometry(obj, what, limit, offset)
-        elements = obj.data.polygons if what == "faces" else obj.data.edges
-        total = len(elements)
-        items = []
-        for index in range(offset, min(offset + limit, total)):
-            element = elements[index]
-            entry = {"index": index, "vertices": list(element.vertices)}
-            if what == "faces":
-                entry["material_index"] = element.material_index
-            items.append(entry)
-        return {"name": obj.name, "what": what, "total": total, "offset": offset, "items": items}
+        from bkit import mesh_util
+        with mesh_util.read_mesh(obj) as read:
+            elements = read.polygons if what == "faces" else read.edges
+            total = len(elements)
+            items = []
+            for index in range(offset, min(offset + limit, total)):
+                element = elements[index]
+                entry = {"index": index, "vertices": list(element.vertices)}
+                if what == "faces":
+                    entry["material_index"] = element.material_index
+                items.append(entry)
+            return {"name": obj.name, "what": what, "total": total, "offset": offset,
+                    "items": items}
     raise CommandError("E_BAD_ARGS", f"unsupported query target/what: {target!r}/{what!r}")
 
 
@@ -515,12 +518,71 @@ def _frame_camera(bounds: dict, width: int, height: int):
     return location, (pitch, 0.0, yaw), distance
 
 
-def cmd_see(args: dict) -> dict:
-    """Render a camera to a PNG (base64, or written to args.path)."""
+def _see_viewport(args: dict) -> dict:
+    """Capture the current 3D viewport (fast, no camera render)."""
     import base64
     import os
     import tempfile
 
+    out_path = args.get("path")
+    if out_path is not None:
+        out_path = plan.absolute_path(out_path, "path")
+        directory = os.path.dirname(out_path)
+        if directory and not os.path.isdir(directory):
+            raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
+    window = domains._ui_window()
+    area = domains._ui_area(window, str(args.get("area", "VIEW_3D")),
+                            int(args.get("index", 0)))
+    override = {"window": window, "screen": window.screen, "area": area}
+    regions = list(getattr(area, "regions", []) or [])
+    if regions:
+        override["region"] = regions[0]
+    temporary = ""
+    if out_path:
+        written = out_path
+    else:
+        handle, written = tempfile.mkstemp(suffix=".png", prefix="bkit_view_")
+        os.close(handle)
+        temporary = written
+    try:
+        with bpy.context.temp_override(**override):
+            bpy.ops.screen.screenshot_area(filepath=written)
+        if not os.path.exists(written):
+            raise CommandError("E_INTERNAL", "viewport screenshot produced no file")
+        with open(written, "rb") as stream:
+            data = stream.read()
+    except CommandError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - poll/context failures are the answer
+        raise CommandError("E_FORBIDDEN", f"viewport screenshot failed: {exc}") from exc
+    finally:
+        if temporary:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+    result = {"viewport": True, "bytes": len(data),
+              "area": getattr(area, "type", ""),
+              "width": getattr(area, "width", 0),
+              "height": getattr(area, "height", 0)}
+    if out_path:
+        result.update(path=out_path, mtime=os.path.getmtime(out_path))
+        return result
+    result["image"] = base64.b64encode(data).decode("ascii")
+    return result
+
+
+def cmd_see(args: dict) -> dict:
+    """Render a camera to a PNG (base64, or written to args.path).
+
+    With viewport=true, capture the current 3D viewport instead of rendering.
+    """
+    import base64
+    import os
+    import tempfile
+
+    if args.get("viewport"):
+        return _see_viewport(args)
     scene = bpy.context.scene
     width = args.get("width", 640)
     height = args.get("height", 480)

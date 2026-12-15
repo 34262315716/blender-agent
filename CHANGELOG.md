@@ -1,5 +1,11 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-15 · 编辑模式支持与视口预览
+
+- `mesh.*` / `meshx.*` 与 `vertices` / `faces` / `geometry` / `mesh_quality` / 拓扑查询支持 EDIT 模式：新增 `bkit/mesh_util.py`（`edit_bmesh` / `counts` / `read_mesh`），编辑模式下用 `bmesh.from_edit_mesh` / `update_edit_mesh` 读写，查询用临时快照；不再要求先退出编辑模式。
+- `bkit_see viewport=true`（可选 `area`）直接截当前 3D 视口（`screenshot_area`，GUI Blender，不渲染）；无窗口时返回 `E_FORBIDDEN`。
+- 单测新增 `tests/test_edit_mode.py`；真机 `tests/blender_edit_mode_check.py` 在 Blender 5.3.0 通过。
+
 ## 未发布 · 2026-12-15 · 笔刷与权重绘制（脚本方式）
 
 - `sculpt.brush {brush, center, radius, strength, falloff, delta, normal, iterations}`：命名笔刷（Draw、Clay Strips、Crease、Grab、Inflate、Deflate、Scrape、Dam Standard、Layer、Smooth）映射到现有几何算法。

@@ -65,6 +65,8 @@ COL_Project
 
 ## 编辑模式要点
 
+`mesh.*` / `meshx.*` 和查询（`vertices` / `faces` / `mesh_quality` 等）在 OBJECT 和 EDIT 模式下都能用，不需要先退出编辑模式；`bkit_see viewport=true` 可截当前 3D 视口看实时效果。
+
 | 操作 | 什么时候用 | bkit |
 | --- | --- | --- |
 | 挤出 | 从面加厚度 | `mesh.extrude` |

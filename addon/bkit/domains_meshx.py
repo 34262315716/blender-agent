@@ -21,6 +21,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Vector
 
+from bkit import mesh_util
 from bkit.protocol import CommandError
 
 Str = "str"
@@ -135,8 +136,7 @@ def _float_prop(props: dict, key: str, default: float) -> float:
 
 
 def _counts(mesh: Any) -> dict:
-    return {"verts": len(mesh.vertices), "edges": len(mesh.edges),
-            "faces": len(mesh.polygons)}
+    return mesh_util.counts(mesh)
 
 
 def _bm_geometry(bm: Any) -> tuple[list, list, list]:
@@ -269,17 +269,10 @@ def _delete_faces(obj: Any, indices: list[int]) -> None:
     if not indices:
         return
     wanted = set(indices)
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.faces.ensure_lookup_table()
+    with mesh_util.edit_bmesh(obj) as mesh:
         doomed = [mesh.faces[index] for index in sorted(wanted)
                   if index < len(mesh.faces)]
         bmesh.ops.delete(mesh, geom=doomed, context="FACES")
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
 
 
 def _split_faces(obj: Any, indices: list[int], suffix: str) -> Any:
@@ -287,7 +280,8 @@ def _split_faces(obj: Any, indices: list[int], suffix: str) -> Any:
     part_mesh = bpy.data.meshes.new(obj.data.name + suffix)
     mesh = bmesh.new()
     try:
-        mesh.from_mesh(obj.data)
+        with mesh_util.read_mesh(obj) as source:
+            mesh.from_mesh(source)
         mesh.faces.ensure_lookup_table()
         keep = [mesh.faces[index] for index in range(len(mesh.faces))
                 if index not in wanted]
@@ -465,17 +459,10 @@ def _primitives(target: str, props: dict) -> dict:
 def _subdivide(obj: Any, props: dict) -> dict:
     cuts = _int_prop(props, "cuts", 1, 0, MAX_CUTS)
     before = _counts(obj.data)
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.edges.ensure_lookup_table()
+    with mesh_util.edit_bmesh(obj) as mesh:
         if cuts:
             bmesh.ops.subdivide_edges(mesh, edges=list(mesh.edges), cuts=cuts,
                                       use_grid_fill=True)
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
     return {"object": obj.name, "cuts": cuts, "before": before, "after": _counts(obj.data)}
 
 
@@ -484,15 +471,8 @@ def _weld(obj: Any, props: dict) -> dict:
     if distance < 0.0:
         raise CommandError("E_BAD_ARGS", f"distance must be >= 0, not {distance}")
     before = _counts(obj.data)
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.verts.ensure_lookup_table()
+    with mesh_util.edit_bmesh(obj) as mesh:
         bmesh.ops.remove_doubles(mesh, verts=list(mesh.verts), dist=distance)
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
     return {"object": obj.name, "distance": distance, "before": before,
             "after": _counts(obj.data)}
 
@@ -501,20 +481,13 @@ def _recalc_normals(obj: Any, props: dict) -> dict:
     flip = props.get("flip", False)
     if not isinstance(flip, bool):
         raise CommandError("E_BAD_ARGS", "flip must be a boolean")
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.faces.ensure_lookup_table()
+    with mesh_util.edit_bmesh(obj) as mesh:
         faces = list(mesh.faces)
         if faces:
             bmesh.ops.recalc_face_normals(mesh, faces=faces)
             if flip:
                 bmesh.ops.reverse_faces(mesh, faces=faces)
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
-    return {"object": obj.name, "faces": len(obj.data.polygons),
+    return {"object": obj.name, "faces": _counts(obj.data)["faces"],
             "recalculated": True, "flipped": bool(flip)}
 
 
@@ -522,6 +495,12 @@ def _shade(obj: Any, props: dict) -> dict:
     smooth = props.get("smooth", True)
     if not isinstance(smooth, bool):
         raise CommandError("E_BAD_ARGS", "smooth must be a boolean")
+    if getattr(obj.data, "is_editmode", False):
+        with mesh_util.edit_bmesh(obj) as mesh:
+            for face in mesh.faces:
+                if hasattr(face, "smooth"):
+                    face.smooth = smooth
+        return {"object": obj.name, "smooth": smooth, "faces": _counts(obj.data)["faces"]}
     for polygon in obj.data.polygons:
         polygon.use_smooth = smooth
     obj.data.update()
@@ -566,21 +545,15 @@ def _clear_custom_normals(obj: Any, props: dict) -> dict:
 
 def _quad(obj: Any, props: dict) -> dict:
     angle = _angle_prop(props, 40.0)
-    before = len(obj.data.polygons)
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
+    before = _counts(obj.data)["faces"]
+    with mesh_util.edit_bmesh(obj) as mesh:
         triangles = [face for face in mesh.faces
                      if (len(face.verts) if hasattr(face, "verts") else len(face)) == 3]
         bmesh.ops.join_triangles(mesh, faces=triangles,
                                  angle_face_threshold=math.radians(angle),
                                  angle_shape_threshold=math.radians(angle))
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
     return {"object": obj.name, "faces_before": before,
-            "faces_after": len(obj.data.polygons)}
+            "faces_after": _counts(obj.data)["faces"]}
 
 
 def _loop_cut(obj: Any, props: dict) -> dict:
@@ -596,9 +569,7 @@ def _loop_cut(obj: Any, props: dict) -> dict:
     if not isinstance(at, (int, float)) or not (0.0 <= float(at) <= 1.0):
         raise CommandError("E_BAD_ARGS", "at must be a number between 0 and 1")
     index = {"X": 0, "Y": 1, "Z": 2}[axis]
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
+    with mesh_util.edit_bmesh(obj) as mesh:
         coords = [float(vertex.co[index]) for vertex in mesh.verts]
         if not coords:
             raise CommandError("E_BAD_ARGS", "object has no vertices")
@@ -620,10 +591,6 @@ def _loop_cut(obj: Any, props: dict) -> dict:
             clear_outer=False,
         )
         after = [len(mesh.verts), len(mesh.edges), len(mesh.faces)]
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
     return {"object": obj.name, "axis": axis, "at": float(at),
             "position": position, "before": before, "after": after}
 
@@ -665,7 +632,8 @@ def _decimate_copy(obj: Any, name: str, ratio: float, collection: Any = None) ->
     """Copy obj, link it, and bake a Decimate modifier at the given ratio."""
     copy = obj.copy()
     if copy.data is not None:
-        copy.data = obj.data.copy()
+        with mesh_util.read_mesh(obj) as source:
+            copy.data = source.copy()
     copy.name = name
     if collection is not None:
         collection.objects.link(copy)
@@ -736,8 +704,9 @@ def _lod(obj: Any, props: dict) -> dict:
 def _hull_mesh(obj: Any, name: str) -> Any:
     mesh = bmesh.new()
     try:
-        for vertex in obj.data.vertices:
-            mesh.verts.new(vertex.co)
+        with mesh_util.read_mesh(obj) as source:
+            for vertex in source.vertices:
+                mesh.verts.new(vertex.co)
         mesh.verts.ensure_lookup_table()
         result = bmesh.ops.convex_hull(mesh, input=list(mesh.verts))
         interior = result.get("geom_interior", []) if isinstance(result, dict) else []

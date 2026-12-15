@@ -27,6 +27,7 @@ import bmesh
 import bpy
 from mathutils import Vector
 
+from bkit import mesh_util
 from bkit.protocol import CommandError
 
 Str = "str"
@@ -122,8 +123,7 @@ def _single_index(value: Any, total: int, name: str) -> int:
 
 
 def _counts(mesh: Any) -> dict:
-    return {"verts": len(mesh.vertices), "edges": len(mesh.edges),
-            "faces": len(mesh.polygons)}
+    return mesh_util.counts(mesh)
 
 
 def _co(value: Any) -> tuple[float, float, float]:
@@ -135,17 +135,8 @@ def _co(value: Any) -> tuple[float, float, float]:
 
 @contextlib.contextmanager
 def _bmesh(obj: Any):
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.verts.ensure_lookup_table()
-        mesh.edges.ensure_lookup_table()
-        mesh.faces.ensure_lookup_table()
+    with mesh_util.edit_bmesh(obj) as mesh:
         yield mesh
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
 
 
 def _edge_verts(bmesh_mesh: Any, edge: Any) -> tuple[int, int]:
@@ -159,19 +150,7 @@ def _edge_verts(bmesh_mesh: Any, edge: Any) -> tuple[int, int]:
 # ------------------------------------------------------------------ selection
 
 
-def _select(obj: Any, props: dict) -> dict:
-    mesh = _mesh(obj)
-    mode = str(props.get("mode", "SET")).upper()
-    if mode not in SELECT_MODES:
-        raise CommandError("E_BAD_ARGS",
-                           f"select mode must be one of {list(SELECT_MODES)}, not {mode!r}")
-    verts = _indices(props.get("verts"), len(mesh.vertices), "verts", allow_empty=True)
-    edges = _indices(props.get("edges"), len(mesh.edges), "edges", allow_empty=True)
-    faces = _indices(props.get("faces"), len(mesh.polygons), "faces", allow_empty=True)
-
-    collections = (("verts", list(mesh.vertices), verts),
-                   ("edges", list(mesh.edges), edges),
-                   ("faces", list(mesh.polygons), faces))
+def _apply_selection(collections: list, mode: str) -> None:
     if mode == "ALL":
         for _, items, _ in collections:
             for item in items:
@@ -196,6 +175,44 @@ def _select(obj: Any, props: dict) -> dict:
         for _, items, picked in collections:
             for index in picked:
                 items[index].select = True
+
+
+def _select(obj: Any, props: dict) -> dict:
+    mesh = _mesh(obj)
+    mode = str(props.get("mode", "SET")).upper()
+    if mode not in SELECT_MODES:
+        raise CommandError("E_BAD_ARGS",
+                           f"select mode must be one of {list(SELECT_MODES)}, not {mode!r}")
+    if getattr(mesh, "is_editmode", False):
+        bm = bmesh.from_edit_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+        verts = _indices(props.get("verts"), len(bm.verts), "verts", allow_empty=True)
+        edges = _indices(props.get("edges"), len(bm.edges), "edges", allow_empty=True)
+        faces = _indices(props.get("faces"), len(bm.faces), "faces", allow_empty=True)
+        collections = (("verts", list(bm.verts), verts),
+                       ("edges", list(bm.edges), edges),
+                       ("faces", list(bm.faces), faces))
+        _apply_selection(collections, mode)
+        bmesh.update_edit_mesh(mesh)
+        selected = {"verts": sum(1 for item in bm.verts if getattr(item, "select", False)),
+                    "edges": sum(1 for item in bm.edges if getattr(item, "select", False)),
+                    "faces": sum(1 for item in bm.faces if getattr(item, "select", False))}
+        total = {"verts": len(bm.verts), "edges": len(bm.edges), "faces": len(bm.faces)}
+        return {"object": _mesh_name(obj), "mode": mode, "selected": selected,
+                "total": total,
+                "selected_verts": selected["verts"], "selected_edges": selected["edges"],
+                "selected_faces": selected["faces"],
+                "total_verts": total["verts"], "total_edges": total["edges"],
+                "total_faces": total["faces"]}
+    verts = _indices(props.get("verts"), len(mesh.vertices), "verts", allow_empty=True)
+    edges = _indices(props.get("edges"), len(mesh.edges), "edges", allow_empty=True)
+    faces = _indices(props.get("faces"), len(mesh.polygons), "faces", allow_empty=True)
+    collections = (("verts", list(mesh.vertices), verts),
+                   ("edges", list(mesh.edges), edges),
+                   ("faces", list(mesh.polygons), faces))
+    _apply_selection(collections, mode)
     mesh.update()
     selected = {"verts": sum(1 for item in mesh.vertices if getattr(item, "select", False)),
                 "edges": sum(1 for item in mesh.edges if getattr(item, "select", False)),
@@ -483,13 +500,16 @@ def _transform(obj: Any, props: dict) -> dict:
     """
     mesh = _mesh(obj)
     rows = _matrix(props.get("matrix"))
-    picked = props.get("verts")
-    if picked is None:
-        indices = list(range(len(mesh.vertices)))
-    else:
-        indices = _indices(picked, len(mesh.vertices), "verts", allow_empty=False)
-    if not indices:
-        raise CommandError("E_BAD_ARGS", "no vertices to transform")
+    with mesh_util.read_mesh(obj) as read:
+        total = len(read.vertices)
+        picked = props.get("verts")
+        if picked is None:
+            indices = list(range(total))
+        else:
+            indices = _indices(picked, total, "verts", allow_empty=False)
+        if not indices:
+            raise CommandError("E_BAD_ARGS", "no vertices to transform")
+        originals = [_co(read.vertices[index]) for index in indices]
 
     falloff_radius = props.get("falloff_radius")
     if falloff_radius is not None:
@@ -507,7 +527,6 @@ def _transform(obj: Any, props: dict) -> dict:
             f"falloff_type must be one of {list(FALLOFF_TYPES)}, not {falloff_type!r}")
     falloff_invert = _bool_value(props.get("falloff_invert"), "falloff_invert")
 
-    originals = [_co(mesh.vertices[index]) for index in indices]
     raw_center = props.get("center")
     if raw_center is None:
         center = tuple(sum(position[axis] for position in originals) / len(originals)
@@ -516,33 +535,33 @@ def _transform(obj: Any, props: dict) -> dict:
         center = _vec3_value(raw_center, "center")
 
     affected = 0
-    for index, (x, y, z) in zip(indices, originals):
-        if falloff_radius is None:
-            weight = 1.0
-        else:
-            distance = math.dist((x, y, z), center) / falloff_radius
-            weight = _falloff_weight(falloff_type, distance)
-            if falloff_invert:
-                weight = 1.0 - weight
-        if weight > 0.0:
-            affected += 1
-        target = (
-            rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
-            rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
-            rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
-        )
-        if falloff_radius is None:
-            moved = target
-        else:
-            moved = tuple(original + (destination - original) * weight
-                          for original, destination in zip((x, y, z), target))
-        mesh.vertices[index].co = moved
-    mesh.update()
+    with mesh_util.edit_bmesh(obj) as bm:
+        for index, (x, y, z) in zip(indices, originals):
+            if falloff_radius is None:
+                weight = 1.0
+            else:
+                distance = math.dist((x, y, z), center) / falloff_radius
+                weight = _falloff_weight(falloff_type, distance)
+                if falloff_invert:
+                    weight = 1.0 - weight
+            if weight > 0.0:
+                affected += 1
+            target = (
+                rows[0][0] * x + rows[0][1] * y + rows[0][2] * z + rows[0][3],
+                rows[1][0] * x + rows[1][1] * y + rows[1][2] * z + rows[1][3],
+                rows[2][0] * x + rows[2][1] * y + rows[2][2] * z + rows[2][3],
+            )
+            if falloff_radius is None:
+                moved = target
+            else:
+                moved = tuple(original + (destination - original) * weight
+                              for original, destination in zip((x, y, z), target))
+            bm.verts[index].co = moved
     return {"object": _mesh_name(obj), "moved": len(indices), "affected": affected,
             "falloff": {"enabled": falloff_radius is not None,
                         "center": list(center), "radius": falloff_radius,
                         "type": falloff_type, "invert": falloff_invert},
-            "total_verts": len(mesh.vertices)}
+            "total_verts": _counts(mesh)["verts"]}
 
 
 # ----------------------------------------------------------------------- merge
@@ -566,15 +585,21 @@ def _merge(obj: Any, props: dict) -> dict:
 
     picked = props.get("verts")
     if picked is None:
-        indices = [index for index, vertex in enumerate(mesh.vertices)
-                   if getattr(vertex, "select", False)]
+        if getattr(mesh, "is_editmode", False):
+            bm = bmesh.from_edit_mesh(mesh)
+            bm.verts.ensure_lookup_table()
+            indices = [index for index, vertex in enumerate(bm.verts)
+                       if getattr(vertex, "select", False)]
+        else:
+            indices = [index for index, vertex in enumerate(mesh.vertices)
+                       if getattr(vertex, "select", False)]
         if not indices:
             raise CommandError(
                 "E_BAD_ARGS",
                 "merge needs verts=[...] or vertices selected in the mesh; "
                 "merge welds elements and is not the same as delete")
     else:
-        indices = _indices(picked, len(mesh.vertices), "verts")
+        indices = _indices(picked, before["verts"], "verts")
     merge_target = None
     with _bmesh(obj) as bm:
         verts = [bm.verts[index] for index in indices]
@@ -850,13 +875,20 @@ def vertex_query(obj: Any, props: dict, limit: int = 200, offset: int = 0) -> di
     if low is not None and high is not None and float(low) > float(high):
         raise CommandError("E_BAD_ARGS", "min must not exceed max")
 
-    if getattr(_mesh(obj), "is_editmode", False):
-        raise CommandError("E_CONFLICT", "leave edit mode before reading vertices")
+    edit_mode = getattr(_mesh(obj), "is_editmode", False)
+    if edit_mode and source == "EVALUATED":
+        raise CommandError("E_CONFLICT",
+                           "leave edit mode before reading evaluated vertices")
     mesh_obj = obj
     if source == "EVALUATED":
         mesh_obj = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
     mesh = getattr(mesh_obj, "data", None)
-    vertices = getattr(mesh, "vertices", None)
+    if edit_mode:
+        bm = bmesh.from_edit_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        vertices = list(bm.verts)
+    else:
+        vertices = getattr(mesh, "vertices", None)
     if vertices is None:
         raise CommandError("E_BAD_ARGS", f"{_mesh_name(obj)!r} has no mesh vertices")
     matrix = mesh_obj.matrix_world
@@ -1142,71 +1174,81 @@ def _uv_quality(mesh: Any, props: dict) -> dict:
 
 
 def element_geometry(obj: Any, what: str, limit: int = 200, offset: int = 0) -> dict:
-    mesh = _mesh(obj)
-    collections = {"faces": mesh.polygons, "edges": mesh.edges}
+    _mesh(obj)
     names = ["faces", "edges"] if what == "both" else [what]
-    if any(name not in collections for name in names):
+    if any(name not in ("faces", "edges") for name in names):
         raise CommandError("E_BAD_ARGS", f"unsupported geometry query {what!r}")
-    total = sum(len(collections[name]) for name in names)
-    result = {"name": _mesh_name(obj), "what": what, "total": total,
-              "offset": offset}
-    remaining = max(0, int(limit))
-    # One cursor over faces-then-edges. Resetting it to 0 at the section
-    # boundary restarted the edge page and re-served elements the caller had
-    # already read; a cursor past the end must yield empty pages.
-    cursor = int(offset)
-    for name in names:
-        collection = collections[name]
-        items = []
-        start = max(0, cursor)
-        if remaining > 0 and start < len(collection):
-            end = min(start + remaining, len(collection))
-            for index in range(start, end):
-                if name == "faces":
-                    items.append(_face_geometry(mesh, index))
-                else:
-                    items.append(_edge_geometry(mesh, index))
-            remaining -= end - start
-        result[name] = items
-        cursor -= len(collection)
-    return result
+    with mesh_util.read_mesh(obj) as mesh:
+        collections = {"faces": mesh.polygons, "edges": mesh.edges}
+        total = sum(len(collections[name]) for name in names)
+        result = {"name": _mesh_name(obj), "what": what, "total": total,
+                  "offset": offset}
+        remaining = max(0, int(limit))
+        # One cursor over faces-then-edges. Resetting it to 0 at the section
+        # boundary restarted the edge page and re-served elements the caller had
+        # already read; a cursor past the end must yield empty pages.
+        cursor = int(offset)
+        for name in names:
+            collection = collections[name]
+            items = []
+            start = max(0, cursor)
+            if remaining > 0 and start < len(collection):
+                end = min(start + remaining, len(collection))
+                for index in range(start, end):
+                    if name == "faces":
+                        items.append(_face_geometry(mesh, index))
+                    else:
+                        items.append(_edge_geometry(mesh, index))
+                remaining -= end - start
+            result[name] = items
+            cursor -= len(collection)
+        return result
 
 
 def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
     mesh = _mesh(obj)
+    edit_mode = getattr(mesh, "is_editmode", False)
     if what == "uv_quality":
-        return {"name": _mesh_name(obj), "what": what, **_uv_quality(mesh, props)}
+        with mesh_util.read_mesh(obj) as read:
+            return {"name": _mesh_name(obj), "what": what, **_uv_quality(read, props)}
+    source = "ORIGINAL"
     if what == "mesh_quality":
-        if getattr(mesh, "is_editmode", False):
-            raise CommandError("E_CONFLICT", "leave edit mode before measuring quality")
         source = str(props.get("source", "ORIGINAL")).upper()
         if source not in ("ORIGINAL", "EVALUATED"):
             raise CommandError("E_BAD_ARGS", "source must be ORIGINAL or EVALUATED")
-        if source == "EVALUATED":
-            mesh = _mesh(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-    # Keep at most one graph, including for linked duplicates. Never retain
-    # Blender data across commands, where a user may have changed the mesh.
-    topology = cache.get("topology") if cache is not None else None
-    if topology is None or topology.mesh != mesh:
-        topology = Topology(mesh)
-        if cache is not None:
-            cache["topology"] = topology
-    if what == "neighbors":
-        return _neighbors(topology, props)
-    if what == "loops":
-        edge = _single_index(props.get("edge"), topology.edge_count, "edge")
-        loop = _edge_loop(topology, edge)
-        verts = list(dict.fromkeys(v for edge in loop for v in topology.edge_verts[edge]))
-        return {"edge": edge, "loop": loop, "edges": loop, "verts": verts,
-                "length": len(loop)}
-    if what == "connected":
-        return _connected(topology)
-    if what == "path":
-        return _path(topology, props)
-    if what == "mesh_quality":
-        return {"name": _mesh_name(obj), "what": what, "source": source,
-                "index_source": source, "editable": source == "ORIGINAL",
-                **_mesh_quality(mesh, topology, props)}
+        if source == "EVALUATED" and edit_mode:
+            raise CommandError("E_CONFLICT",
+                               "leave edit mode before measuring evaluated quality")
+    if source == "EVALUATED":
+        evaluated = _mesh(obj.evaluated_get(bpy.context.evaluated_depsgraph_get()))
+        read_ctx = contextlib.nullcontext(evaluated)
+    else:
+        read_ctx = mesh_util.read_mesh(obj)
+    with read_ctx as read:
+        # Keep at most one graph, including for linked duplicates. Never retain
+        # Blender data across commands, where a user may have changed the mesh.
+        # Edit-mode snapshots are temporary, so they are never cached.
+        topology = None if edit_mode else (cache.get("topology") if cache is not None else None)
+        if topology is None or topology.mesh != read:
+            topology = Topology(read)
+            if cache is not None and not edit_mode:
+                cache["topology"] = topology
+        if what == "neighbors":
+            return _neighbors(topology, props)
+        if what == "loops":
+            edge = _single_index(props.get("edge"), topology.edge_count, "edge")
+            loop = _edge_loop(topology, edge)
+            verts = list(dict.fromkeys(v for edge in loop for v in topology.edge_verts[edge]))
+            return {"edge": edge, "loop": loop, "edges": loop, "verts": verts,
+                    "length": len(loop)}
+        if what == "connected":
+            return _connected(topology)
+        if what == "path":
+            return _path(topology, props)
+        if what == "mesh_quality":
+            return {"name": _mesh_name(obj), "what": what, "source": source,
+                    "index_source": source, "editable": source == "ORIGINAL",
+                    **_mesh_quality(read, topology, props)}
     raise CommandError("E_BAD_ARGS", f"unsupported topology query {what!r}")
 
 
@@ -1247,24 +1289,25 @@ def _set_skin_vertex(obj: Any, props: dict) -> dict:
                            "skin data is not enabled; add a SKIN modifier first")
     layer = layers[0]
     radius = _skin_radius(props.get("radius"))
+    total = _counts(mesh)["verts"]
     picked = props.get("verts")
     if picked is None:
-        indices = list(range(len(mesh.vertices)))
+        indices = list(range(total))
     else:
-        indices = _indices(picked, len(mesh.vertices), "verts", allow_empty=False)
+        indices = _indices(picked, total, "verts", allow_empty=False)
     if not indices:
         raise CommandError("E_BAD_ARGS", "mesh has no vertices to skin")
     data = getattr(layer, "data", None)
-    if data is None or len(data) != len(mesh.vertices):
+    if data is None or len(data) != total:
         count = 0 if data is None else len(data)
         raise CommandError("E_CONFLICT",
-                           f"skin layer has {count} entries for {len(mesh.vertices)} vertices")
+                           f"skin layer has {count} entries for {total} vertices")
     for index in indices:
         data[index].radius = (radius[0], radius[1])
     mesh.update()
     return {"object": _mesh_name(obj), "skin_layer": getattr(layer, "name", None),
             "vertices": len(indices), "radius": radius,
-            "total_verts": len(mesh.vertices)}
+            "total_verts": total}
 
 
 # ------------------------------------------------------------------------ rip
@@ -1699,25 +1742,31 @@ def _circle(obj: Any, props: dict) -> dict:
     uneven input needs (keeping raw angles would leave a lopsided ring).
     """
     mesh = _mesh(obj)
-    picked = props.get("verts")
-    if picked is None:
-        indices = [index for index, vertex in enumerate(mesh.vertices)
-                   if getattr(vertex, "select", False)]
-        if not indices:
+    with mesh_util.read_mesh(obj) as read:
+        picked = props.get("verts")
+        if picked is None:
+            if getattr(mesh, "is_editmode", False):
+                bm = bmesh.from_edit_mesh(mesh)
+                bm.verts.ensure_lookup_table()
+                indices = [index for index, vertex in enumerate(bm.verts)
+                           if getattr(vertex, "select", False)]
+            else:
+                indices = [index for index, vertex in enumerate(read.vertices)
+                           if getattr(vertex, "select", False)]
+            if not indices:
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    "circle needs verts=[...] or vertices selected in the mesh")
+        else:
+            indices = _indices(picked, len(read.vertices), "verts")
+        if len(indices) < 3:
             raise CommandError(
-                "E_BAD_ARGS",
-                "circle needs verts=[...] or vertices selected in the mesh")
-    else:
-        indices = _indices(picked, len(mesh.vertices), "verts")
-    if len(indices) < 3:
-        raise CommandError(
-            "E_BAD_ARGS", f"circle needs at least 3 vertices, got {len(indices)}")
-
-    points = [_co(mesh.vertices[index]) for index in indices]
+                "E_BAD_ARGS", f"circle needs at least 3 vertices, got {len(indices)}")
+        points = [_co(read.vertices[index]) for index in indices]
+        normal = _average_normal(read, set(indices))
     count = len(points)
     center = tuple(sum(point[axis] for point in points) / count
                    for axis in range(3))
-    normal = _average_normal(mesh, set(indices))
     reference = (1.0, 0.0, 0.0)
     if abs(_dot(normal, reference)) > 0.9:
         reference = (0.0, 1.0, 0.0)
@@ -1754,14 +1803,14 @@ def _circle(obj: Any, props: dict) -> dict:
     order = sorted(range(count), key=lambda position: angles[position])
     step = math.tau / count
     base = angles[order[0]]
-    for position, source in enumerate(order):
-        angle = base + position * step
-        target = indices[source]
-        placed = tuple(center[axis] + tangent[axis] * (radius * math.cos(angle))
-                       + bitangent[axis] * (radius * math.sin(angle))
-                       for axis in range(3))
-        mesh.vertices[target].co = placed
-    mesh.update()
+    with mesh_util.edit_bmesh(obj) as bm:
+        for position, source in enumerate(order):
+            angle = base + position * step
+            target = indices[source]
+            placed = tuple(center[axis] + tangent[axis] * (radius * math.cos(angle))
+                           + bitangent[axis] * (radius * math.sin(angle))
+                           for axis in range(3))
+            bm.verts[target].co = placed
     return {"object": _mesh_name(obj), "verts": len(indices),
             "center": list(center), "radius": radius}
 

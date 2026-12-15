@@ -435,6 +435,8 @@ def _mode_set(mode="OBJECT"):
             data = getattr(obj, "data", None)
             if isinstance(data, FakeArmature):
                 data._editing = False
+            if isinstance(data, fake_bpy.FakeMesh):
+                data.is_editmode = False
         context.mode = "OBJECT"
         return {"FINISHED"}
     if active is None:
@@ -448,6 +450,8 @@ def _mode_set(mode="OBJECT"):
         elif active.type == "MESH":
             context.mode = "EDIT_MESH"
             active.mode = "EDIT"
+            if isinstance(data, fake_bpy.FakeMesh):
+                data.is_editmode = True
         else:
             context.mode = "EDIT"
             active.mode = "EDIT"

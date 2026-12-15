@@ -273,6 +273,23 @@ class FakeBMesh:
         return None
 
 
+_EDIT_BMESHES = {}
+
+
+def _fake_from_edit_mesh(mesh):
+    bm = FakeBMesh()
+    bm.from_mesh(mesh)
+    bm._edit_mesh = mesh
+    _EDIT_BMESHES[id(mesh)] = bm
+    return bm
+
+
+def _fake_update_edit_mesh(mesh):
+    bm = _EDIT_BMESHES.get(id(mesh))
+    if bm is not None:
+        bm.to_mesh(mesh)
+
+
 def _cube(bm, size=2.0):
     half = size / 2.0
     bm.verts = [(-half, -half, -half), (half, -half, -half), (half, half, -half),
@@ -893,6 +910,7 @@ class FakeColorAttributes:
 class FakeMesh:
     def __init__(self, name):
         self.name = name
+        self.is_editmode = False
         self.vertices = []
         self.edges = []
         self.polygons = []
@@ -2507,6 +2525,11 @@ class FakeOps:
         if active is None and mode != "OBJECT":
             raise RuntimeError("Operator bpy.ops.object.mode_set.poll() failed, "
                                "context is incorrect")
+        if active is not None and getattr(active, "data", None) is not None:
+            try:
+                active.data.is_editmode = mode == "EDIT"
+            except (AttributeError, TypeError):
+                pass
         context.mode = {
             "OBJECT": "OBJECT",
             "EDIT": "EDIT_MESH",
@@ -2696,6 +2719,8 @@ def install():
 
     bmesh = types.ModuleType("bmesh")
     bmesh.new = FakeBMesh
+    bmesh.from_edit_mesh = _fake_from_edit_mesh
+    bmesh.update_edit_mesh = _fake_update_edit_mesh
     bmesh.ops = _BmeshOps
     bmesh.types = types.SimpleNamespace(BMVert=FakeBMVert)
 

@@ -77,4 +77,5 @@
 - **texture**：`bake {object, type, margin, use_selected_to_active, cage_extrusion, max_ray_distance, pass_filter}`。
 - **geometry_nodes**：`node_types {pattern}`。
 - **modifier 类型**：新增 CLOTH、SOFT_BODY、DECIMATE、COLLISION、FLUID、DATA_TRANSFER、VOLUME_TO_MESH、SURFACE_DEFORM、WIREFRAME、BUILD、CORRECTIVE_SMOOTH、LAPLACIANSMOOTH、LAPLACIANDEFORM、MULTIRES。
+- **编辑模式**：`mesh.*` / `meshx.*` 与网格查询支持 EDIT 模式（`bmesh.from_edit_mesh` / `update_edit_mesh`、编辑模式快照），不再要求先退出编辑模式；`bkit_see viewport=true` 截当前 3D 视口（GUI Blender）。
 - **笔刷与权重**：`sculpt.brush` / `sculpt.stroke`（命名笔刷映射到 inflate/flatten/grab/smooth 几何算法）；`data.weight_brush`（球体衰减刷权重）与 `weight_smooth` / `weight_normalize` / `weight_clean` / `weight_limit_total`。

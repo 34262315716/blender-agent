@@ -17,7 +17,7 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 | `bkit_edit` | 一个对象 × 一个动词 |
 | `bkit_txn` | 每批最多 32 步，默认预检，`dry_run=false` 才执行 |
 | `bkit_verify` | 对象与修改器判据、尺寸/位置/材质、ground_gap / surface_overlap / surface_relation / mesh_quality |
-| `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径、`object` 自动取景） |
+| `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径、`object` 自动取景）；`viewport=true` 直接截当前 3D 视口（GUI Blender，快，不渲染） |
 | `bkit_instances` / `bkit_use` | 多个 Blender 窗口时选目标 |
 | `bkit_skill` / `bkit_content` | 读取分卡、命令集、角色或工作流 |
 | `bkit_exec` | 运行 Python，默认关闭 |

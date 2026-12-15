@@ -15,7 +15,7 @@ import bmesh
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
-from bkit import plan, session
+from bkit import mesh_util, plan, session
 from bkit.protocol import CommandError
 
 Vec3 = "vec3"
@@ -1158,12 +1158,9 @@ def _newell_normal(points: list[tuple[float, float, float]]) -> Vector:
 def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if obj.type != "MESH" or obj.data is None:
         raise CommandError("E_BAD_ARGS", f"{target!r} is {obj.type}, not a MESH")
-    before = [len(obj.data.vertices), len(obj.data.polygons)]
-    mesh = bmesh.new()
-    try:
-        mesh.from_mesh(obj.data)
-        mesh.faces.ensure_lookup_table()
-        mesh.edges.ensure_lookup_table()
+    before_counts = mesh_util.counts(obj.data)
+    before = [before_counts["verts"], before_counts["faces"]]
+    with mesh_util.edit_bmesh(obj) as mesh:
         # An optional index list restricts the edit to part of the mesh; the
         # indices are the ones bkit_query / object.create handed out.
         face_ids = plan.index_selection(props.get("faces"), len(mesh.faces), "faces")
@@ -1262,11 +1259,8 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             bmesh.ops.triangulate(mesh, faces=faces)
         else:
             raise CommandError("E_BAD_ARGS", f"unsupported mesh verb {verb!r}")
-        mesh.to_mesh(obj.data)
-    finally:
-        mesh.free()
-    obj.data.update()
-    after = [len(obj.data.vertices), len(obj.data.polygons)]
+    after_counts = mesh_util.counts(obj.data)
+    after = [after_counts["verts"], after_counts["faces"]]
     result = {"before": {"verts": before[0], "faces": before[1]},
               "after": {"verts": after[0], "faces": after[1]},
               "selection": {"faces": len(faces), "edges": len(edges)}

@@ -176,7 +176,7 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply.",
+        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply. Pass viewport=true to capture the current 3D viewport instantly instead of rendering (GUI Blender only).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -184,6 +184,8 @@ TOOLS = [
                 "height": {"type": "integer"},
                 "camera": {"type": "string"},
                 "object": {"type": "string", "description": "Mesh object to auto-frame. Cannot be combined with camera. A successful render marks its modifier stack as viewed."},
+                "viewport": {"type": "boolean", "description": "Capture the current 3D viewport (screenshot_area) instead of rendering a camera."},
+                "area": {"type": "string", "description": "Area type to capture with viewport=true; default VIEW_3D."},
                 "engine": {"type": "string"},
                 "samples": {"type": "integer"},
                 "path": {"type": "string"},
