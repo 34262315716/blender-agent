@@ -84,6 +84,14 @@ class FocusTest(unittest.TestCase):
         result = commands.cmd_focus({"object": "Shape"})
         self.assertEqual(result["focus"], "Shape")
 
+    def test_material_creation_is_not_blocked_by_the_focus(self):
+        edit("Chair", "object", "create", {"type": "MESH"})
+        edit("ChairFabric", "material", "create", {"color": [0.6, 0.4, 0.2]})
+        edit("Chair", "material", "assign", {"name": "ChairFabric"})
+        with self.assertRaises(CommandError) as caught:
+            edit("Other", "material", "assign", {"name": "ChairFabric"})
+        self.assertEqual(code(caught.exception), "E_CONFLICT")
+
     def test_txn_cannot_create_two_objects(self):
         steps = [
             {"target": "A1", "domain": "object", "verb": "create", "props": {"type": "MESH"}},

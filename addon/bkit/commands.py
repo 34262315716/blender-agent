@@ -254,8 +254,11 @@ def _query_one(args: dict, cache: dict) -> dict:
 
 FOCUS_DOMAINS = {
     "object", "mesh", "meshx", "modifier", "material", "transform", "constraint",
-    "data", "sculpt", "uv", "shading", "geometry_nodes", "lattice", "armature",
-    "animation", "texture", "node",
+    "data", "sculpt", "uv", "lattice", "armature", "animation",
+}
+# Material verbs whose target is a material datablock name, not an object.
+NON_OBJECT_VERBS = {
+    ("material", "create"), ("material", "duplicate"), ("material", "remove"),
 }
 
 
@@ -265,6 +268,8 @@ def _focus_gate(target: str, domain: str, verb: str) -> None:
     if focus is None or not target or target == focus:
         return
     if domain not in FOCUS_DOMAINS or verb in ("list", "get", "status"):
+        return
+    if (domain, verb) in NON_OBJECT_VERBS:
         return
     raise CommandError(
         "E_CONFLICT",
