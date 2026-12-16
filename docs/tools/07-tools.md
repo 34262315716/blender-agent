@@ -304,7 +304,7 @@
 - **渲染** `render.set {passes, denoising, file_format}`；`scene.set {view_transform, look, exposure, gamma, file_format}`；`world.set {hdri}`；`camera.*` 传感器/移轴/景深。
 - **动画** `animation.keyframe {interpolation}`、Action 创建/指派/列表、驱动添加/移除/列表、循环检查。
 - **IO** `io.export/import` 支持 usd、alembic；`options` 透传参数；`objects` 只导出指定对象。
-- **连续切割** `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（或一组直线）切割，起止点可以是面内/边上的任意点，不限于面顶点；每段只切线段真正穿过的共面面片。
+- **连续切割** `mesh.knife {face, points | lines}`：在选中的共面区域上按连续折线（或一组折线）切割，只沿线段本身切（不再把每段延长成无限直线）；开放折线起止点在共面区域边界上，可跨多个共面面；闭合环用两条桥边接到边界切出内面（会留下桥边）。
 - **编辑模式**：`mesh.*` / `meshx.*` 与 `vertices` / `faces` / `geometry` / `mesh_quality` / 拓扑查询在 OBJECT 和 EDIT 模式下都能用（编辑模式用 `bmesh.from_edit_mesh` / `update_edit_mesh` 和临时快照，不再要求先退出编辑模式）；`bkit_see viewport=true` 直接截当前 3D 视口（GUI Blender，`area` 默认 VIEW_3D）。
 - **笔刷与权重** `sculpt.brush {brush, center, radius, strength, falloff}`、`sculpt.stroke {brush, points, ...}`（命名笔刷）；`data.weight_brush {name, center, radius, weight, strength, falloff}`、`data.weight_smooth`、`data.weight_normalize`、`data.weight_clean`、`data.weight_limit_total`。
 
@@ -317,6 +317,7 @@
 - **按区域选区** `mesh.select {box: {min, max}}`：只选局部空间包围盒内的顶点/边/面（边面要求所有顶点都在盒内），可与显式索引列表叠加。
 - **环切返回环线** `meshx.loop_cut` 现在返回 `ring_verts` / `ring_edges` 索引，可直接传给 `mesh.select` 或 `mesh.transform`。
 - **按轴拖拽/缩放** `mesh.transform {verts, offset: [dx,dy,dz], scale: [sx,sy,sz]}`：不用手写 4x4 矩阵，缩放围绕 center（默认选中顶点质心）。
+- **编辑模式缩放** `mesh.scale {verts, scale: [sx,sy,sz], center}`：只缩放顶点、不改 `obj.scale`；项目规则是缩放一律用这个，`transform.set {scale}`（物体模式缩放）返回 `warning` 提醒。
 - **`bkit_query object get`** 增加 `mode` 字段（OBJECT/EDIT）。
 
 ## 返回
