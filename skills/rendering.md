@@ -93,3 +93,14 @@ Exposure: 在合成里调，不要靠爆灯
 - 色彩管理用 `scene.set {view_transform, look, exposure, gamma}`；文件格式用 `render.set {file_format}`。
 - 降噪用 `render.set {denoising: true}`（Cycles）。
 - 没有转台动画的专用动词；用 `animation.keyframe` + `render.animation`。
+
+## 渲染排障（移植自 InfHeartOS render-troubleshooting）
+
+先诊断再调参，一次只改一个原因类别，保留用户想要的观感。
+
+- 记录症状：引擎、Blender 版本、帧、相机、分辨率、设备、输出格式、错误原文；区分渲染失败 / 图像错误 / 耗时过长 / 内存过大
+- 检查状态：active camera、scene/view layer、对象与集合 render visibility、灯光、world、compositor、sequencer、render border、输出路径、色彩管理
+- 降成本不降含义：低分辨率/低采样复现，保持同一引擎、相机、view layer、材质路径与相关效果；不要为了消症状换引擎或重建材质
+- 一次一个假设，验证后记录
+
+工具：`bkit_query`（scene.list / object.get）、`bkit_see`、`render.status`、`scene.set`。

@@ -88,7 +88,7 @@ _QUERY_FIELDS = {
 TOOLS = [
     {
         "name": "bkit_catalog",
-        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for the props table, target kind, per-parameter help with enums and defaults, and a bkit_edit example.",
+        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for the props table, target kind, per-parameter help with enums and defaults, and a bkit_edit example. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -99,7 +99,7 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene, object, vertex coordinates, mesh quality, geometry and topology. Bounds uses evaluated world coordinates. faces, edges, vertices and geometry page with limit and offset. what=selection returns the current mode plus selected verts/edges/faces indices and counts (works in OBJECT and EDIT mode). Vertex source and index space are explicit. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
+        "description": "Read scene, object, vertex coordinates, mesh quality, geometry and topology. Bounds uses evaluated world coordinates. faces, edges, vertices and geometry page with limit and offset. what=selection returns the current mode plus selected verts/edges/faces indices and counts (works in OBJECT and EDIT mode). Vertex source and index space are explicit. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -117,7 +117,7 @@ TOOLS = [
     },
     {
         "name": "bkit_edit",
-        "description": "One object, one verb. target is a single name, never a list. Domains and props come from bkit_catalog. Applied results carry a state tail: current mode, focus/active object, the edited mesh counts and selected counts, and workflow progress (phase/edit_count/review_every).",
+        "description": "One object, one verb. target is a single name, never a list. Domains and props come from bkit_catalog. Applied results carry a state tail: current mode, focus/active object, the edited mesh counts and selected counts, and workflow progress (phase/edit_count/review_every). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -131,7 +131,7 @@ TOOLS = [
     },
     {
         "name": "bkit_txn",
-        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run. Applied results carry the same state tail as bkit_edit.",
+        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run. Applied results carry the same state tail as bkit_edit. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -143,7 +143,7 @@ TOOLS = [
     },
     {
         "name": "bkit_verify",
-        "description": "Check scene and mesh properties. ground_gap measures world minimum Z minus plane_z in Blender units. surface_overlap checks two evaluated mesh surfaces and defaults to expecting no intersection. Enclosed volumes may have disjoint surfaces. Inspect result.passed.",
+        "description": "Check scene and mesh properties. ground_gap measures world minimum Z minus plane_z in Blender units. surface_overlap checks two evaluated mesh surfaces and defaults to expecting no intersection. Enclosed volumes may have disjoint surfaces. Inspect result.passed. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -177,7 +177,7 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render a camera to a PNG. Returns an MCP image block (or writes to path when given). A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply. Pass viewport=true to capture the current 3D viewport instantly instead of rendering; it returns a PNG in every Blender mode (object, edit, sculpt, vertex paint, weight paint, texture paint). Use ui.view to set the view direction first.",
+        "description": "Render a camera to a PNG. Returns an MCP image block (or writes to path when given). A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply. Pass viewport=true to capture the current 3D viewport instantly instead of rendering; it returns a PNG in every Blender mode (object, edit, sculpt, vertex paint, weight paint, texture paint). Use ui.view to set the view direction first. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -199,7 +199,7 @@ TOOLS = [
     },
     {
         "name": "bkit_focus",
-        "description": "Single-object focus lock. Call with object to lock onto that object; while locked, edits to any other object are rejected with E_CONFLICT. object.create automatically locks the newly created object, so create one object at a time and call {finish: true} before starting the next. One bkit_txn may create at most one object. Call with no arguments to read the current focus. Multiple read-only and edit calls for the focused object may be issued together in one program (PTC).",
+        "description": "Single-object focus lock. Call with object to lock onto that object; while locked, edits to any other object are rejected with E_CONFLICT. object.create automatically locks the newly created object, so create one object at a time and call {finish: true} before starting the next. One bkit_txn may create at most one object. Call with no arguments to read the current focus. Multiple read-only and edit calls for the focused object may be issued together in one program (PTC). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -210,7 +210,7 @@ TOOLS = [
     },
     {
         "name": "bkit_content",
-        "description": "List or read command sets, roles and workflows (JSON). Call with no arguments to list every kind.",
+        "description": "List or read command sets, roles and workflows (JSON). Call with no arguments to list every kind. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -221,7 +221,7 @@ TOOLS = [
     },
     {
         "name": "bkit_skill",
-        "description": "List modeling skill guides, or read one by name (blockout, precision, assembly).",
+        "description": "List modeling skill guides, or read one by name (blockout, precision, assembly). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {"name": {"type": "string"}},
@@ -229,7 +229,7 @@ TOOLS = [
     },
     {
         "name": "bkit_exec",
-        "description": "Escape hatch: run Python inside Blender. Disabled unless enabled in the add-on preferences.",
+        "description": "Escape hatch: run Python inside Blender. Disabled unless enabled in the add-on preferences. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {"code": {"type": "string"}},
@@ -238,12 +238,12 @@ TOOLS = [
     },
     {
         "name": "bkit_instances",
-        "description": "List every Blender window running a bkit bridge (pid, port, open .blend, blender version). Each window binds its own port now, so call this before work when several are open.",
+        "description": "List every Blender window running a bkit bridge (pid, port, open .blend, blender version). Each window binds its own port now, so call this before work when several are open. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {
         "name": "bkit_result",
-        "description": "Retrieve the final response for a bkit request id after it timed out while running. Safe to call repeatedly; it never re-executes the operation. Results are retained for a limited time.",
+        "description": "Retrieve the final response for a bkit request id after it timed out while running. Safe to call repeatedly; it never re-executes the operation. Results are retained for a limited time. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {"request_id": {"type": "string", "description": "The id field in the timed-out bkit response."}},
@@ -253,7 +253,7 @@ TOOLS = [
     },
     {
         "name": "bkit_launch",
-        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Prefers blender-launcher.exe (loads user preferences, e.g. Chinese UI) and falls back to blender.exe; BKIT_BLENDER or the blender argument overrides. A live bridge is reused. factory_startup skips other add-ons and user preferences (English UI).",
+        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Prefers blender-launcher.exe (loads user preferences, e.g. Chinese UI) and falls back to blender.exe; BKIT_BLENDER or the blender argument overrides. A live bridge is reused. factory_startup skips other add-ons and user preferences (English UI). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -269,7 +269,7 @@ TOOLS = [
     },
     {
         "name": "bkit_use",
-        "description": "Pin a window by PID, unique .blend path fragment or 'latest'. Reselect after changing files. Empty target restores automatic routing.",
+        "description": "Pin a window by PID, unique .blend path fragment or 'latest'. Reselect after changing files. Empty target restores automatic routing. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
         "inputSchema": {
             "type": "object",
             "properties": {"target": {"type": "string"}},

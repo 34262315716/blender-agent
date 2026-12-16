@@ -142,3 +142,14 @@ COL_Project
 - 视口快照：`bkit_see {viewport: true}` 不渲染、即时返回 PNG（六种 Blender 模式均可用）；`ui.shading {type: "SOLID"}` 去掉材质/灯光干扰。
 - 每次编辑返回值带 `state` 摘要（mode、focus、active、workflow 进度、网格 verts/edges/faces 与 selected 选中计数），不用再单独查询。
 
+## 操作实时场景的底线（移植自 InfHeartOS blender-scripting-guidelines）
+
+- 先看再动：`bkit_query` 先读场景/对象，`bkit_see` 看画面；改后必看，不描述没看过的结果
+- datablock vs object：mesh data 可被多个对象共享（链接复制），改 data 会影响所有用户
+- active vs selected：bkit 的 target 是名字，不依赖选区；`operator.call` 这类 bpy.ops 会用 active/selection
+- mode 与 context 依赖：编辑模式/物体模式切换用 `meshx.mode`；bpy.ops 需要正确的 area/region 上下文
+- depsgraph 更新：改完属性后 `view_layer.update()` 才反映到 evaluated
+- 坐标空间与旋转模式：local/world；rotation_euler vs rotation_quaternion vs rotation_mode
+- 三套可见性系统：hide_viewport / hide_render / hide_select（`object.set_visible` 的 viewport/render/selectable）
+- 单位：`stage.units`；1 单位 = 1 米
+

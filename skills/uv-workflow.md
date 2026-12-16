@@ -115,3 +115,14 @@ bkit 的 `uv.unwrap {method}` 支持 `smart_project`、`angle_based`、`cube_pro
 - bkit 没有 UDIM 专用动词；用 `uv.transform` 平移 UV，tile 分配需 `bkit_exec` 或界面。
 - 没有打包效率查询；用 `bkit_query what=uv_quality` 看岛数、UV 面积与重叠，效率需人工估算。
 - 没有 trim sheet 专用工具；用 `uv.project_from_view` / `uv.transform` 手工排。
+
+## UV 与烘焙（移植自 InfHeartOS uv-and-texture-baking）
+
+UV 替换与贴图输出是潜在破坏性操作：先检查现有数据，确认交付物。
+
+- 交付物：目标对象、目标引擎、贴图类型、分辨率、位深、色彩空间、UV 集、tile/UDIM 策略、输出位置
+- 高模到低模烘焙：源/目标对象、是否提供 cage
+- 覆盖现有 UV 或图片文件前先问
+- 检查前提：对象缩放、变换、拓扑、法线、修改器、材质槽、现有 UV 图、图片节点、共享网格数据
+- 检测镜像/重叠 UV 是否有意；保留 lightmap、decal、导出专用 UV 集
+- 接缝放在几何自然分离处、可见性低处、材质边界；减少扭曲但不过度碎片化

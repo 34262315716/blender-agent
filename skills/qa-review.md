@@ -78,3 +78,18 @@ bkit 动词：`bkit_see {object, camera, width, height, path}` / `bkit_query wha
 - bkit 没有视口截图动词（`bkit_see` 是相机渲染）；需要视口截图用 `ui.screenshot`（区域截图）或 `bkit_see` 出图。
 - 没有自动命名审计动词；用 `bkit_query target=scene what=list` 人工核对。
 - 没有面数预算对比动词；用 `bkit_query what=geometry` 读面数对比简报。
+
+## 场景体检（移植自 InfHeartOS scene-health-check）
+
+先审计、不改场景（除非用户明确要求修复）。范围：全场景 / 选中对象 / 集合。
+
+检查项：
+
+- 场景组织与命名
+- 对象变换、原点、尺寸、可见性、重复数据
+- 网格拓扑、法线、松散几何、非流形边、退化面
+- 材质、缺失贴图、未用槽、节点复杂度
+- 性能风险：面数、修改器密度、细分、超大贴图
+- 相机、灯光、渲染设置、单位、帧范围、输出路径
+
+证据与解释分开：报受影响对象名、观察值、为什么重要。工具：`bkit_query`（scene.list / object.get / mesh_quality / uv_quality / geometry）、`bkit_verify`、`bkit_see viewport=true`。

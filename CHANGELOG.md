@@ -1,5 +1,12 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 技能包与 MCP 描述同步
+
+- `client/bkit_mcp.py` 的 14 个工具描述都写明配套技能 `bkit-kit`（先 skill 加载，再用 bkit_skill 读卡）。
+- 新增 `skills/workflow.md` 固定线性建模流程卡（52 张流程卡）；`_pack-entry.md` 计数与路由更新。
+- 移植 InfHeartOS 技能内容：`qa-review`（场景体检）、`rendering`（渲染排障）、`material-authoring`（材质诊断）、`uv-workflow`（UV/烘焙）、`blender-modeler`（实时场景底线）；`workflow` 卡含 planning 与 scene-replication 要点。
+- 技能包已同步（107 张卡）。
+
 ## 未发布 · 2026-12-16 · 编辑结果附带状态摘要
 
 - `bkit_edit` 与 `bkit_txn`（正式执行）的返回值统一带 `state`：当前 `mode`、`focus`、`active`、`workflow`（phase / edit_count / review_every / checked_object，未激活为 null）以及所编辑网格对象的 `verts` / `edges` / `faces` 总数与 `selected` 选中计数（非网格对象只给 name/type）。调用方不用再单独查询就能看到每步结果。
