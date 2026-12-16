@@ -53,6 +53,8 @@ VERBS: dict[str, dict] = {
     "transform": {"verts": Any_, "matrix": Any_, "offset": Vec3, "scale": Vec3,
                   "center": Vec3, "falloff_radius": Float, "falloff_type": Str,
                   "falloff_invert": Bool},
+    "scale": {"verts": Any_, "scale": Vec3, "center": Vec3,
+              "falloff_radius": Float, "falloff_type": Str, "falloff_invert": Bool},
     "merge": {"mode": Str, "verts": Any_, "distance": Float},
     "set_skin_vertex": {"verts": Any_, "radius": Any_},
     "rip": {"edges": Any_, "verts": Any_},
@@ -1851,10 +1853,9 @@ def _segment_hits_polygon(a: tuple, b: tuple, polygon: list) -> bool:
 def _knife(obj: Any, props: dict) -> dict:
     """Cut a planar region along continuous polylines (scripted knife).
 
-    Each segment of a polyline becomes a plane cut perpendicular to the selected
-    face plane, restricted to faces coplanar with the selected face. This is the
-    continuous multi-segment cut a person makes with the Knife tool on a flat
-    surface (floor boards, slabs, panels).
+    Each polyline is cut only along its segments: the path becomes an edge
+    network and the coplanar faces are split with face_split_edgenet. Open
+    polylines must start and end on the boundary of the coplanar region.
     """
     mesh = _mesh(obj)
     face_index = props.get("face")
@@ -1892,6 +1893,8 @@ def _knife(obj: Any, props: dict) -> dict:
     cuts = 0
     with _bmesh(obj) as bm:
         bm.faces.ensure_lookup_table()
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
         if face_index >= len(bm.faces):
             raise CommandError("E_BAD_ARGS", f"face {face_index} is out of range")
         face = bm.faces[face_index]
@@ -1905,44 +1908,171 @@ def _knife(obj: Any, props: dict) -> dict:
                     raise CommandError(
                         "E_BAD_ARGS",
                         f"lines[{line_index}][{point_index}] is outside the face plane")
-        for line in parsed:
-            for first, second in zip(line, line[1:]):
-                direction = second - first
-                if direction.length <= 1e-9:
+        tangent = (face.verts[1].co - origin).normalized()
+        bitangent = normal.cross(tangent)
+
+        def to2d(co):
+            delta = co - origin
+            return (delta.dot(tangent), delta.dot(bitangent))
+
+        def coplanar_faces():
+            result = []
+            for candidate in bm.faces:
+                if abs(candidate.normal.dot(normal)) <= 0.9999:
                     continue
-                cut_normal = normal.cross(direction)
-                if cut_normal.length <= 1e-9:
-                    raise CommandError("E_BAD_ARGS", "cut segment is degenerate")
-                cut_normal.normalize()
-                bm.normal_update()
-                unit = direction / direction.length
-                length = direction.length
-                side = normal.cross(unit)
-                region = []
-                for candidate in bm.faces:
-                    if abs(candidate.normal.dot(normal)) <= 0.9999:
+                if abs((candidate.calc_center_median() - origin).dot(normal)) >= 1e-4:
+                    continue
+                result.append(candidate)
+            return result
+
+        def point_in_polygon(point, polygon):
+            x, y = point
+            inside = False
+            count = len(polygon)
+            for index in range(count):
+                x1, y1 = polygon[index]
+                x2, y2 = polygon[(index + 1) % count]
+                if (y1 > y) != (y2 > y):
+                    crossing = x1 + (y - y1) * (x2 - x1) / (y2 - y1)
+                    if x < crossing:
+                        inside = not inside
+            return inside
+
+        def on_polygon_boundary(point, polygon, eps=1e-6):
+            count = len(polygon)
+            for index in range(count):
+                a = polygon[index]
+                b = polygon[(index + 1) % count]
+                ab = (b[0] - a[0], b[1] - a[1])
+                ap = (point[0] - a[0], point[1] - a[1])
+                cross = ab[0] * ap[1] - ab[1] * ap[0]
+                if abs(cross) > eps * max(1.0, math.hypot(*ab)):
+                    continue
+                dot = ap[0] * ab[0] + ap[1] * ab[1]
+                if -eps <= dot <= ab[0] * ab[0] + ab[1] * ab[1] + eps:
+                    return True
+            return False
+
+        def find_vertex(point, tol=1e-5):
+            for vertex in bm.verts:
+                if (vertex.co - point).length <= tol:
+                    return vertex
+            return None
+
+        def find_edge_at(point, faces, tol=1e-5):
+            for face_candidate in faces:
+                for edge in face_candidate.edges:
+                    a, b = edge.verts[0].co, edge.verts[1].co
+                    ab = b - a
+                    length2 = ab.length_squared
+                    if length2 <= 1e-18:
                         continue
-                    if abs((candidate.calc_center_median() - origin).dot(normal)) >= 1e-4:
+                    t = (point - a).dot(ab) / length2
+                    if t < -1e-6 or t > 1 + 1e-6:
                         continue
-                    polygon = []
-                    for vertex in candidate.verts:
-                        delta = vertex.co - first
-                        polygon.append((delta.dot(unit), delta.dot(side)))
-                    if _segment_hits_polygon((0.0, 0.0), (length, 0.0), polygon):
-                        region.append(candidate)
-                if not region:
-                    raise CommandError("E_NOT_FOUND", "no coplanar faces to cut")
-                geom = []
-                seen = set()
-                for candidate in region:
-                    for item in [candidate] + list(candidate.verts) + list(candidate.edges):
-                        if item not in seen:
-                            seen.add(item)
-                            geom.append(item)
-                bmesh.ops.bisect_plane(bm, geom=geom, plane_co=first,
-                                       plane_no=cut_normal, clear_inner=False,
-                                       clear_outer=False)
-                cuts += 1
+                    closest = a + ab * max(0.0, min(1.0, t))
+                    if (closest - point).length <= tol:
+                        return edge, max(0.0, min(1.0, t))
+            return None, None
+
+        def ensure_vertex(point, faces):
+            vertex = find_vertex(point)
+            if vertex is not None:
+                return vertex
+            edge, t = find_edge_at(point, faces)
+            if edge is not None:
+                v1 = edge.verts[0]
+                new_edge, new_vert = bmesh.utils.edge_split(edge, v1, t)
+                return new_vert
+            return bm.verts.new(point)
+
+        def ensure_edge(a, b):
+            edge = bm.edges.get((a, b))
+            if edge is not None:
+                return edge
+            return bm.edges.new((a, b))
+
+        def segment_intersections(p, q, faces):
+            result = []
+            px, py = p
+            qx, qy = q
+            dx, dy = qx - px, qy - py
+            for face_candidate in faces:
+                for edge in face_candidate.edges:
+                    a = to2d(edge.verts[0].co)
+                    b = to2d(edge.verts[1].co)
+                    ex, ey = b[0] - a[0], b[1] - a[1]
+                    denominator = dx * ey - dy * ex
+                    if abs(denominator) <= 1e-12:
+                        continue
+                    t = ((a[0] - px) * ey - (a[1] - py) * ex) / denominator
+                    u = ((a[0] - px) * dy - (a[1] - py) * dx) / denominator
+                    if 1e-9 < t < 1 - 1e-9 and -1e-9 <= u <= 1 + 1e-9:
+                        result.append((t, edge, u))
+            return result
+
+        for line in parsed:
+            path2d = [to2d(point) for point in line]
+            path_points = [line[0]]
+            for index in range(len(line) - 1):
+                p = line[index]
+                q = line[index + 1]
+                hits = segment_intersections(path2d[index], path2d[index + 1], coplanar_faces())
+                hits.sort(key=lambda item: item[0])
+                for t, edge, u in hits:
+                    path_points.append(p + (q - p) * t)
+                path_points.append(q)
+            faces_now = coplanar_faces()
+            verts = [ensure_vertex(point, faces_now) for point in path_points]
+            path_edges = []
+            for a, b in zip(verts, verts[1:]):
+                if a is b:
+                    continue
+                path_edges.append(ensure_edge(a, b))
+            closed = (line[0] - line[-1]).length <= 1e-5
+            if closed and len(verts) >= 4:
+                # face_split_edgenet ignores islands: connect the loop to the
+                # face boundary with two bridges so the splitter accepts it.
+                host = None
+                for candidate in faces_now:
+                    polygon = [to2d(vertex.co) for vertex in candidate.verts]
+                    if point_in_polygon(path2d[0], polygon):
+                        host = candidate
+                        break
+                if host is not None:
+                    loop_set = set(verts)
+                    boundary_verts = [v for v in host.verts if v not in loop_set]
+                    if len(boundary_verts) >= 2:
+                        first = verts[0]
+                        second = verts[len(verts) // 2]
+                        b1 = min(boundary_verts, key=lambda v: (v.co - first.co).length)
+                        others = [v for v in boundary_verts if v is not b1]
+                        b2 = min(others, key=lambda v: (v.co - second.co).length) if others else b1
+                        for loop_vert, boundary_vert in ((first, b1), (second, b2)):
+                            if loop_vert is not boundary_vert:
+                                path_edges.append(ensure_edge(loop_vert, boundary_vert))
+            bm.normal_update()
+            for face_candidate in list(coplanar_faces()):
+                if not face_candidate.is_valid:
+                    continue
+                polygon = [to2d(vertex.co) for vertex in face_candidate.verts]
+                inside_edges = []
+                for edge in path_edges:
+                    if not edge.is_valid:
+                        continue
+                    mid = (edge.verts[0].co + edge.verts[1].co) * 0.5
+                    m2 = to2d(mid)
+                    if point_in_polygon(m2, polygon) or on_polygon_boundary(m2, polygon):
+                        inside_edges.append(edge)
+                if not inside_edges:
+                    continue
+                try:
+                    new_faces = bmesh.utils.face_split_edgenet(face_candidate, inside_edges)
+                except Exception:
+                    continue
+                if new_faces:
+                    cuts += len(new_faces)
+                    bm.normal_update()
     return {"object": _mesh_name(obj), "face": face_index, "lines": len(parsed),
             "cuts": cuts, "before": before, "after": _counts(mesh),
             "note": "cuts apply to faces coplanar with the selected face"}
@@ -2111,6 +2241,19 @@ def _circle(obj: Any, props: dict) -> dict:
             "center": list(center), "radius": radius}
 
 
+def _scale(obj: Any, props: dict) -> dict:
+    """Scale the picked vertices around center (edit-mode S); obj.scale stays."""
+    if props.get("scale") is None:
+        raise CommandError("E_BAD_ARGS", "mesh.scale needs scale")
+    forwarded = {"scale": props.get("scale")}
+    for key in ("verts", "center", "falloff_radius", "falloff_type", "falloff_invert"):
+        if key in props:
+            forwarded[key] = props[key]
+    result = _transform(obj, forwarded)
+    result["note"] = "vertices scaled; object scale unchanged"
+    return result
+
+
 _HANDLERS = {
     "select": _select,
     "delete": _delete,
@@ -2123,6 +2266,7 @@ _HANDLERS = {
     "slide": _slide,
     "circle": _circle,
     "transform": _transform,
+    "scale": _scale,
     "merge": _merge,
     "set_skin_vertex": _set_skin_vertex,
     "rip": _rip,

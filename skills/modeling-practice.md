@@ -123,7 +123,7 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 跨多个面连续的 knife | `mesh.free_cut` 可在单个共面多边形内，从边界到边界切 1–128 个折点 | 跨面路径仍不支持；分面处理或重建网格 |
+| 跨多个面连续的 knife | `mesh.knife` 在共面区域只沿线段切（points/lines）；`mesh.free_cut` 单面内边界到边界 | 非共面/曲面路径仍不支持；分面处理或重建网格 |
 
 原缺口里「应用修改器 / 删除 / 父子级 / 吸附 / 旋绕 / 参考图 empty / 3D 光标 / 断开 rip / 衰减编辑 / LoopTools 圆环」**均已补**，可直接用。
 

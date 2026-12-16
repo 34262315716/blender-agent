@@ -1,5 +1,11 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · mesh.knife 只沿线段切 + mesh.scale 编辑模式缩放
+
+- `mesh.knife` 重写：不再用无限平面切（每段线段会延长成整条直线），改为把折线插入为边网络并用 `face_split_edgenet` 切共面面：开放折线只沿线段切（含拐点、可跨多个共面面），闭合环用两条桥边接到边界切出内面（会留下桥边）。
+- 新增 `mesh.scale`：编辑模式式顶点缩放（围绕中心缩放选中顶点，不改 obj.scale）；物体模式缩放仍用 `transform.set {scale}`。
+- 新增真机脚本 `tests/blender_knife_quads_check.py`（折线拐点、闭合不规则四边形、多条折线分块、mesh.scale 不改 obj.scale）。
+
 ## 未发布 · 2026-12-16 · 技能包与 MCP 描述同步
 
 - `client/bkit_mcp.py` 的 14 个工具描述都写明配套技能 `bkit-kit`（先 skill 加载，再用 bkit_skill 读卡）。

@@ -56,11 +56,13 @@ bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # �
 | 流形挤出 | `mesh.extrude {mode:"MANIFOLD", offset:[...], faces:[...]}` | 闭合网格上的一个连通部分面集；offset 必须非零 |
 | 沿边滑点 | `mesh.slide {edge:12, verts:[一个端点], factor:0.5}` | `factor` 范围 0..1；1 会与另一端点重合，但不会焊接 |
 | 面内折线切割 | `mesh.free_cut {face:0, start_vert:0, end_vert:2, points:[[...]]}` | 单个共面多边形内，从边界到边界；1–128 个局部坐标折点 |
+| 连续折线切割 | `mesh.knife {face:0, points:[[...]]}` 或 `{lines:[[...],[...]]}` | 只沿线段切（不再延长成整条直线）；开放折线起止在共面区域边界上；闭合环用两条桥边接到边界（会留下桥边）；多条 lines 一次切 |
 | 断开撕开 | `mesh.rip {verts:[...]}` 或 `{edges:[...]}` | 优先给 verts（自动取相邻边）；**单条边真机 no-op**，看返回的 `split` 布尔确认有没有撕开 |
 | 旋绕复制 | `mesh.spin {center:[x,y,z], axis:"Z", steps:7, angle:350}` | 绕轴扫掠；angle 给**度**；steps 是复制份数（≤256） |
 | 平面切分 | `mesh.bisect {plane_co:[0,0,0], plane_no:[0,0,1]}` | 平刀切一刀；`clear_inner`/`clear_outer` 删掉一侧 |
 | 圆环化 | `mesh.circle {verts:[...], radius:1.0}` | 把一圈点排成正圆；不传 verts 用当前选择 |
 | 衰减变换 | `mesh.transform {verts:[...], matrix:..., center:[0,0,0], falloff_radius:1.0, falloff_type:"SMOOTH"}` | 按到中心的距离加权；不给 radius 就是等量移动 |
+| 编辑模式缩放 | `mesh.scale {verts:[...], scale:[2,2,2], center:[...]}` | 围绕中心缩放选中顶点（省略 verts 用当前选区），**不改 obj.scale**；物体模式缩放用 `transform.set {scale}` |
 | 内插 | `mesh.inset {thickness:0.05, faces:[...]}` | thickness 米 |
 | 倒角 | `mesh.bevel {width:0.02, segments:2, edges:[...]}` | width 米 / segments 1–6 |
 | 环切 | `meshx.loop_cut {at:1, axis:"X"}` | at=第几段、axis=X/Y/Z |
@@ -161,7 +163,7 @@ bkit_edit target=管 domain=mesh verb=bridge props={"edges_a":[...],"edges_b":[.
 
 | 缺什么 | 怎么绕 | 绕不了怎么办 |
 |---|---|---|
-| 跨多个面连续切刀（K） | `mesh.free_cut` 只支持单个共面多边形内、边界到边界的折线 | 跨面路径仍不支持；拆成单面切割或重建网格 |
+| 跨多个面连续切刀（K） | `mesh.knife` 在共面区域（可跨多个共面面）只沿线段切；闭合环用桥边接边界；非共面/曲面路径仍不支持 | 曲面/跨朝向路径拆成共面段分别切或重建网格 |
 | 挤出到光标（Extrude to Cursor） | `scene.cursor` 设光标 + `mesh.extrude` 算向量偏移 | 交互式拖拽**做不了**，但坐标能算 |
 | `meshx.subdivide` 的 cuts 上限 | 未确认；大数值前先小样试（cut=10 已知可用） | 超过上限改用 `mesh.insert` 系列或多段做 |
 
