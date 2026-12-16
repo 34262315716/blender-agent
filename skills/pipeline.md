@@ -176,4 +176,5 @@ workflow.finish → workflow.done
 - `ui.view {direction: "front"|"iso"|..., object: "<物体>", distance, perspective: "PERSP"|"ORTHO"}`：自由设视口视角；`ui.view {yaw, pitch}` 可绕轨道角度。
 - 视口快照：`bkit_see {viewport: true}`（或 `ui.screenshot`）直接截当前 3D 视口，不渲染、不吃光效；OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式都返回 PNG。
 - `bkit_see` 返回的图片走 MCP 原生 image block，模型可直接看到；`ui.shading {type: "SOLID"}` 可去掉材质/灯光干扰。
+- 每次编辑（`bkit_edit` / 正式执行的 `bkit_txn`）返回值带 `state`：mode、focus、active、workflow 进度（phase/edit_count/review_every）与所编辑网格的 verts/edges/faces 总数和 selected 选中计数——一步一反馈，不必额外查询。
 

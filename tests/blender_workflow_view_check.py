@@ -74,4 +74,14 @@ try:
 except CommandError as exc:
     assert exc.code == "E_FORBIDDEN", exc.code
     print("UI_VIEW_HEADLESS_OK", flush=True)
+# 4. edit result carries a state summary (mode, focus, mesh counts, selection)
+commands.cmd_focus({"object": "WfCube"})
+check = edit("WfCube", "transform", "set", {"location": [0, 0, 0]})
+state = check["state"]
+assert state["focus"] == "WfCube", state
+assert state["object"]["name"] == "WfCube", state
+assert state["object"]["verts"] == 8, state
+assert state["object"]["selected"]["verts"] == 2, state
+assert state["workflow"] is None, state
+print("EDIT_STATE_OK", flush=True)
 print("WORKFLOW_VIEW_OK", flush=True)

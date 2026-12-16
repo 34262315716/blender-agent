@@ -8,7 +8,7 @@ from typing import Any
 
 import bpy
 
-from bkit import domains, domains_mesh_editing, plan, session, txn
+from bkit import domains, domains_mesh_editing, mesh_util, plan, session, txn
 from bkit.assembly import Assembly
 from bkit.executor import Executor
 from bkit.protocol import MAX_FRAME, CommandError
@@ -348,6 +348,51 @@ def cmd_focus(args: dict) -> dict:
     return {"focus": session.focus_get()}
 
 
+def _selection_counts(obj: Any) -> dict:
+    return {kind: len(domains_mesh_editing.selected_indices(obj, kind))
+            for kind in ("verts", "edges", "faces")}
+
+
+def _edit_state_summary(target: str) -> dict:
+    """Compact state tail attached to every applied edit result.
+
+    Carries what a caller would otherwise query separately: current mode,
+    focus/active object, the edited mesh's counts and selection counts, and
+    workflow progress.
+    """
+    layer = getattr(bpy.context, "view_layer", None)
+    active = getattr(getattr(layer, "objects", None), "active", None)
+    state: dict[str, Any] = {
+        "mode": str(getattr(bpy.context, "mode", "OBJECT")),
+        "focus": session.focus_get(),
+        "active": getattr(active, "name", None),
+        "workflow": None,
+        "object": None,
+    }
+    workflow = session.workflow_get()
+    if workflow and workflow.get("active"):
+        state["workflow"] = {
+            "phase": workflow.get("phase"),
+            "edit_count": int(workflow.get("edit_count", 0)),
+            "review_every": int(workflow.get("review_every", 5)),
+            "checked_object": workflow.get("checked_object"),
+        }
+    obj = bpy.data.objects.get(target) if target else None
+    if obj is not None:
+        if getattr(obj, "type", "") == "MESH" and getattr(obj, "data", None) is not None:
+            counts = mesh_util.counts(obj.data)
+            state["object"] = {
+                "name": obj.name,
+                "verts": counts["verts"],
+                "edges": counts["edges"],
+                "faces": counts["faces"],
+                "selected": _selection_counts(obj),
+            }
+        else:
+            state["object"] = {"name": obj.name, "type": getattr(obj, "type", "")}
+    return state
+
+
 def cmd_edit(args: dict) -> dict:
     """One object, one verb, one step."""
     session.require_ready()
@@ -371,6 +416,8 @@ def cmd_edit(args: dict) -> dict:
         session.mark_edited(f"bkit {domain}.{verb}")
     if _is_edit_call(domain, verb):
         session.workflow_count_edit()
+    if isinstance(result, dict):
+        result["state"] = _edit_state_summary(target)
     return result
 
 
@@ -407,7 +454,9 @@ def cmd_txn(args: dict) -> dict:
     for step in steps:
         if _is_edit_call(step.get("domain", ""), step.get("verb", "")):
             session.workflow_count_edit()
-    return {"dry_run": False, "applied": len(steps)}
+    last_target = steps[-1].get("target", "") or (session.focus_get() or "")
+    return {"dry_run": False, "applied": len(steps),
+            "state": _edit_state_summary(last_target)}
 
 
 def _vec3_close(actual: Any, expected: Any, tolerance: float) -> tuple[bool, list[float]]:

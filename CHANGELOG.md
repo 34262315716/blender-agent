@@ -1,5 +1,9 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 编辑结果附带状态摘要
+
+- `bkit_edit` 与 `bkit_txn`（正式执行）的返回值统一带 `state`：当前 `mode`、`focus`、`active`、`workflow`（phase / edit_count / review_every / checked_object，未激活为 null）以及所编辑网格对象的 `verts` / `edges` / `faces` 总数与 `selected` 选中计数（非网格对象只给 name/type）。调用方不用再单独查询就能看到每步结果。
+
 ## 未发布 · 2026-12-16 · 编辑模式下默认作用于当前选区
 
 - `mesh.delete` / `mesh.fill` / `mesh.rip` / `mesh.spin` / `mesh.set_skin_vertex` 省略元素参数时默认使用当前选区（编辑模式；没有选区时保持原回退：fill 用边界边、spin/skin 用全部）。`meshx.separate type=SELECTED` 在 EDIT 模式下读取实时面选区。

@@ -254,6 +254,48 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(code(caught.exception), "E_GATE")
 
 
+class EditStateSummaryTest(unittest.TestCase):
+    def setUp(self):
+        fake_bpy.reset_scene()
+
+    def test_edit_returns_state_summary(self):
+        result = run_edit("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+        state = result["state"]
+        self.assertEqual(state["focus"], "Box")
+        self.assertEqual(state["object"]["name"], "Box")
+        self.assertEqual(state["object"]["verts"], 8)
+        self.assertEqual(state["object"]["edges"], 12)
+        self.assertEqual(state["object"]["faces"], 6)
+        self.assertIsNone(state["workflow"])
+
+    def test_state_reports_workflow_progress(self):
+        run_edit("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+        call("", "workflow", "start", {})
+        call("", "workflow", "measure", {"data": {}})
+        call("", "workflow", "plan", {"parts": [{"name": "Box"}], "review_every": 5})
+        result = run_edit("Box", "transform", "set", {"location": [1, 0, 0]})
+        self.assertEqual(result["state"]["workflow"]["phase"], "model")
+        self.assertEqual(result["state"]["workflow"]["edit_count"], 1)
+        self.assertEqual(result["state"]["workflow"]["review_every"], 5)
+
+    def test_state_reports_edit_selection_counts(self):
+        run_edit("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+        bpy.context.view_layer.objects.active = bpy.data.objects.get("Box")
+        bpy.ops.object.mode_set(mode="EDIT")
+        call("Box", "mesh", "select", {"verts": [0, 1], "mode": "SET"})
+        result = run_edit("Box", "mesh", "transform", {"offset": [0, 0, 1]})
+        state = result["state"]
+        self.assertIn(state["mode"], ("EDIT", "EDIT_MESH"))
+        self.assertEqual(state["object"]["selected"]["verts"], 2)
+
+    def test_txn_returns_state_summary(self):
+        run_edit("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+        steps = [{"target": "Box", "domain": "transform", "verb": "set",
+                  "props": {"location": [1, 0, 0]}}]
+        result = commands.cmd_txn({"steps": steps, "dry_run": True})
+        self.assertNotIn("state", result)
+
+
 class McpImageTest(unittest.TestCase):
     def test_content_for_image_returns_native_block(self):
         response = {"ok": True, "result": {"viewport": True, "image": "AAAA", "bytes": 4}}

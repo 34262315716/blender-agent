@@ -117,7 +117,7 @@ TOOLS = [
     },
     {
         "name": "bkit_edit",
-        "description": "One object, one verb. target is a single name, never a list. Domains and props come from bkit_catalog.",
+        "description": "One object, one verb. target is a single name, never a list. Domains and props come from bkit_catalog. Applied results carry a state tail: current mode, focus/active object, the edited mesh counts and selected counts, and workflow progress (phase/edit_count/review_every).",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -131,7 +131,7 @@ TOOLS = [
     },
     {
         "name": "bkit_txn",
-        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run.",
+        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run. Applied results carry the same state tail as bkit_edit.",
         "inputSchema": {
             "type": "object",
             "properties": {
