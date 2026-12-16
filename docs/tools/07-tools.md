@@ -157,6 +157,14 @@
 
 `modifier.add` / `set` / `remove` / `move` 成功后会记录该对象的修改器栈变更；其他会添加修改器的动词（`physics.collision`、`physics.fluid`、`particles.create`、`sculpt.displace`、`geometry_nodes.assign`）同样记录。此后直接执行 `modifier.apply` 会返回 `E_CONFLICT`，错误消息提示用 `bkit_see object=<名字>` 查看效果。`bkit_see` 渲染成功后解除；之后再改一次栈就需要再看一次。状态只在当前 Blender 会话内有效，重新加载文件会清空。
 
+## 工作流门禁、视口视角与状态摘要（2026-12-16）
+
+- `workflow` 域（9 动词）把「测量 → 计划 → 逐件建模 → 强制回顾 → 验收」做成 opt-in 门禁：`workflow.start` 后进入 measure，`workflow.measure` 记录测量表进入 plan，`workflow.plan {parts, review_every}` 冻结计划进入 model；`workflow.review {gaps}` 记录与原图的差距并清零编辑计数；`workflow.check {passed, evidence}` 记录当前件自检；`workflow.finish` → verify，`workflow.done` → done，`workflow.reset` 退出。未激活时一切照旧。
+- 门禁（E_GATE）：非 model 阶段拒绝编辑；每 `review_every` 次编辑未 review 拒绝下一次编辑；焦点物体未 check passed=true 拒绝释放/切换焦点；激活期间 `bkit_exec` 被拒。计划是数据，每件 approach/acceptance 可不同。
+- `ui.view`：设视口视角（direction 或 yaw/pitch、object 取景、location、distance、perspective）；`bkit_see viewport=true` / `ui.screenshot` 在 OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式都返回 PNG，region override 取 WINDOW。`bkit_see` 的图片以 MCP 原生 image block 返回。
+- `bkit_query what=selection`：只读返回当前模式 + 选中点/边/面索引与统计。点线面动词省略元素参数时默认作用于当前选区（无选区回退全部）。
+- 每次 `bkit_edit` / 正式 `bkit_txn` 的返回值带 `state`：mode、focus、active、workflow 进度与所编辑网格的 verts/edges/faces 总数及 selected 选中计数。
+
 ## 域表
 
 | 域 | 动词 | props |
@@ -179,11 +187,12 @@
 | `file` | `save` / `save_as` / `new` / `quit` | `path`(绝对路径) / `copy` / `relative` / `overwrite` / `empty` / `discard_unsaved` |
 | `vse` | `create_editor` / `add_movie` / `add_image` / `add_sound` / `add_effect` / `set` / `trim` / `split` / `remove` / `list` / `set_render` | `path` / `channel` / `frame_start` / `frame_end` / `length` / `name` / `type`(effect) / `*`(strip 属性) |
 | `grease_pencil` | `create` / `add_layer` / `add_frame` / `set_stroke` / `list` / `to_mesh` | `object` / `layer` / `frame` / `points` / `radius` / `color`(vec4) / `cyclic` / `location` |
-| `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` |
+| `ui` | `screenshot` / `area_type` / `workspace` / `jump_to_object` / `shading` / `list_areas` / `view` | `area`(VIEW_3D 等) / `index` / `path` / `type` / `name` / `object` / `direction`(front/back/left/right/top/bottom/iso/iso_back) / `yaw` / `pitch` / `location` / `distance` / `perspective`(PERSP/ORTHO) |
 | `preferences` | `addon_enable` / `addon_disable` / `get` / `set` / `list_addons` / `theme` | `module` / `save` / `path`(点分) / `value` / `preset` |
 | `render` | `set` / `still` / `animation` / `status` / `cancel` | `engine` / `resolution_x` / `resolution_y` / `resolution_percentage` / `samples` / `filepath` / `film_transparent` / `fps` / `frame_start` / `frame_end` / `passes`（diffuse/glossy/normal/z/ao 等）/ `denoising` / `file_format` / `path` / `frame` |
 | `compositing` | `enable` / `create` / `node_add` / `node_link` / `node_set` / `node_remove` / `node_list` / `preview` | `enabled` / `name` / `replace` / `type` / `location` / `from_node` / `from_socket` / `to_node` / `to_socket` / `node_type` / `path` / `*` |
 | `stage` | `units` / `gravity` / `activate` / `list` / `frame` | `system` / `scale_length` / `length_unit` / `value` / `name` / `current` / `start` / `end` |
+| `workflow` | `start` / `measure` / `plan` / `review` / `check` / `finish` / `done` / `state` / `reset` | `reference` / `data` / `parts` / `review_every` / `gaps` / `render` / `object` / `passed` / `evidence` / `reset` |
 
 扩展方式：在 `addon/bkit/domains.py` 的 `DOMAINS` 里加一行，`catalog` 与 `edit` 自动支持。独立模块（本轮 `domains_render.py` / `domains_compositing.py` / `domains_stage.py`）在 `domains.py` 末尾 `DOMAINS.update(...)` 注册，效果相同。
 

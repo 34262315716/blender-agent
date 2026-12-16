@@ -34,6 +34,13 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 
 每个物体按「看参考图 → 想工具搭配 → 做一系列动作 → 出图对比 → 继续修正」循环，直到对上参考图。
 
+## 工作流门禁与逐步反馈（2026-12-16）
+
+- 需要固定线性流程时用 `workflow` 域：`start` → `measure` → `plan` → `model`（逐件建模）→ `review`（每 `review_every` 次编辑强制回顾原图）→ `check`（当前件自检）→ `finish` → `done`。门禁在工具层（E_GATE）：非 model 阶段拒编辑；未 review 拒下一次编辑；焦点物体未 check 通过拒释放焦点；激活期间拒 `bkit_exec`。
+- 每步编辑（`bkit_edit` / 正式 `bkit_txn`）返回 `state` 摘要：mode、focus、active、workflow 进度、所编辑网格 verts/edges/faces 总数与 selected 选中计数。
+- 看见网格：`bkit_query what=selection` 只读当前模式与选中点/边/面；`ui.view` 设视口视角；`bkit_see viewport=true` 即时截视口（六种模式均可，MCP 原生 image block）。
+- 点线面动词省略元素参数时默认作用于当前选区（无选区回退全部）。
+
 ## 开始写入前
 
 多个窗口同时打开时，先用 `bkit_instances` 查看 PID 和路径，再用 `bkit_use` 指定目标。`latest` 会锁定当时的实例。切换文件或选择失败后重新选择，空目标会恢复自动路由。
