@@ -296,6 +296,22 @@ class EditStateSummaryTest(unittest.TestCase):
         self.assertNotIn("state", result)
 
 
+class ScalePolicyTest(unittest.TestCase):
+    def setUp(self):
+        fake_bpy.reset_scene()
+        call("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+
+    def test_transform_set_scale_warns_about_edit_mode_rule(self):
+        result = call("Box", "transform", "set", {"scale": [2, 2, 2]})
+        self.assertIn("warning", result)
+        self.assertIn("mesh.scale", result["warning"])
+
+    def test_mesh_scale_scales_vertices_and_keeps_object_scale(self):
+        result = call("Box", "mesh", "scale", {"verts": [0, 1], "scale": [2, 2, 2]})
+        self.assertEqual(result["moved"], 2)
+        self.assertEqual(list(bpy.data.objects.get("Box").scale), [1.0, 1.0, 1.0])
+
+
 class McpImageTest(unittest.TestCase):
     def test_content_for_image_returns_native_block(self):
         response = {"ok": True, "result": {"viewport": True, "image": "AAAA", "bytes": 4}}

@@ -141,6 +141,7 @@ COL_Project
 - 视口视角：`ui.view {direction: "front"|"iso"|..., object: "<物体>", distance, perspective: "PERSP"|"ORTHO"}`；`yaw`/`pitch` 可绕轨道角度。
 - 视口快照：`bkit_see {viewport: true}` 不渲染、即时返回 PNG（六种 Blender 模式均可用）；`ui.shading {type: "SOLID"}` 去掉材质/灯光干扰。
 - 每次编辑返回值带 `state` 摘要（mode、focus、active、workflow 进度、网格 verts/edges/faces 与 selected 选中计数），不用再单独查询。
+- **缩放一律用 `mesh.scale`**（编辑模式缩放：改顶点、不动 obj.scale）；不要用 `transform.set {scale}` 做物体模式缩放（会改 obj.scale 数字，返回带 warning）。
 
 ## 操作实时场景的底线（移植自 InfHeartOS blender-scripting-guidelines）
 

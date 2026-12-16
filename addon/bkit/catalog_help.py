@@ -192,6 +192,7 @@ _HELP = {
     "transform.snap.axis": "Move only along this axis, or ALL for unrestricted movement.",
     "transform.snap.align_axis": "Optional signed local axis to point along the evaluated surface normal. Requires SURFACE and axis ALL.",
     "transform.apply.scale": "Bake scale into the mesh.",
+    "transform.set.scale": "Object-mode scale: changes obj.scale. Project rule: scale geometry in edit mode with mesh.scale instead (vertices change, obj.scale stays 1).",
     "transform.apply.location": "Bake translation into the mesh.",
     "transform.apply.rotation": "Bake rotation into the mesh.",
     "object.create.shape": "Primitive used without verts. 'empty' creates a mesh with no vertices.",

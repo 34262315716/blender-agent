@@ -1,5 +1,11 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 缩放策略：一律用编辑模式缩放
+
+- `transform.set {scale}` 返回带 `warning`：物体模式缩放会改 obj.scale，项目规则是编辑模式用 `mesh.scale` 缩放几何（obj.scale 保持 1）。
+- 技能卡更新（mesh-editing / blender-modeler / workflow / _pack-entry / character-modeling / hard-surface / modeling-practice / modifiers）：缩放一律用 `mesh.scale`，不要用 `transform.set {scale}`；已有非 1 缩放才用 `transform.apply scale`。
+- 新增 `ScalePolicyTest` 2 项单测。
+
 ## 未发布 · 2026-12-16 · mesh.knife 只沿线段切 + mesh.scale 编辑模式缩放
 
 - `mesh.knife` 重写：不再用无限平面切（每段线段会延长成整条直线），改为把折线插入为边网络并用 `face_split_edgenet` 切共面面：开放折线只沿线段切（含拐点、可跨多个共面面），闭合环用两条桥边接到边界切出内面（会留下桥边）。

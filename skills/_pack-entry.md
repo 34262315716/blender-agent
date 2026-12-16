@@ -40,6 +40,7 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 - 每步编辑（`bkit_edit` / 正式 `bkit_txn`）返回 `state` 摘要：mode、focus、active、workflow 进度、所编辑网格 verts/edges/faces 总数与 selected 选中计数。
 - 看见网格：`bkit_query what=selection` 只读当前模式与选中点/边/面；`ui.view` 设视口视角；`bkit_see viewport=true` 即时截视口（六种模式均可，MCP 原生 image block）。
 - 点线面动词省略元素参数时默认作用于当前选区（无选区回退全部）。
+- **缩放一律用 `mesh.scale`**（编辑模式缩放，改顶点、不动 obj.scale）；不要用 `transform.set {scale}` 做物体模式缩放。
 
 ## 开始写入前
 

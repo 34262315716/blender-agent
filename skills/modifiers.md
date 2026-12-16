@@ -102,7 +102,7 @@ bkit_edit target=骨架 domain=modifier verb=add props={"type":"SKIN"}
 
 ~~~text
 bkit_edit target=对象 domain=modifier verb=apply props={"name":"Subdivision"}   # 应用单个修改器
-bkit_edit target=对象 domain=transform verb=apply props={"scale":true}            # 应用缩放
+bkit_edit target=对象 domain=transform verb=apply props={"scale":true}            # 应用已有非 1 缩放（新做法：缩放一律用 mesh.scale）
 ~~~
 
 先 `transform.apply` 再倒角/实体化；应用后 `what="modifiers"` 里该条应消失，`what="get"` 的面数应变成求值后的数量。
@@ -122,7 +122,7 @@ bkit_edit target=对象 domain=transform verb=apply props={"scale":true}        
 - **阵列「数量」是总份数**（含原始那份），不是「再复制几份」。
 - **物体偏移的阵列不是独立对象**：要单独调一片，先 `modifier.apply` 烘焙（现在可用了）。
 - **置换共用纹理**：复制物体会共享纹理，改一张全变；要独立就各自新建。
-- **缩放非 1 时倒角变形**：先 `transform.apply scale`。
+- **缩放非 1 时倒角变形**：缩放一律用 `mesh.scale`（obj.scale 保持 1）；已有非 1 缩放先 `transform.apply scale`。
 - **布尔刀具挪走后洞会跟着挪**：刀具还在场景里才生效，删掉/移走效果就变。
 - **`modifier.apply` 不可逆**：应用前先 `bkit_query what="modifiers"` 确认这条就是你要烘焙的。
 

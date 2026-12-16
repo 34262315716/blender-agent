@@ -45,7 +45,7 @@ tools: bkit_query bkit_edit bkit_txn bkit_verify bkit_see
 
 - 用倒角权重或标记锐边做选择性倒角，别整网统一倒
 - 倒角后加 `WEIGHTED_NORMAL` 修改器，锐边角 30°
-- 缩放不是 1 时先 `transform.apply scale` 再倒角
+- 缩放用 `mesh.scale`（编辑模式缩放，不动 obj.scale）；缩放不是 1 时先 `transform.apply scale` 再倒角
 
 ## 面板线（优先非破坏方式）
 

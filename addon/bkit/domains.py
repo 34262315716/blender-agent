@@ -590,7 +590,12 @@ def _transform_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             setattr(obj, key, props[key])
     bpy.context.view_layer.update()
     after = {key: list(getattr(obj, key)) for key in ("location", "rotation_euler", "scale")}
-    return {"before": before, "after": after}
+    result = {"before": before, "after": after}
+    if "scale" in props:
+        result["warning"] = (
+            "object-mode scale changes obj.scale; the project rule is to scale geometry "
+            "in edit mode with mesh.scale (vertices change, obj.scale stays 1)")
+    return result
 
 
 # ------------------------------------------------------------------- modifier

@@ -75,3 +75,4 @@ workflow.done
 - 不回顾原图连续改很多步
 - 当前件没自检就 finish 焦点
 - 用 bkit_exec / 脚本盲改几何
+- 用 `transform.set {scale}` 做物体模式缩放（一律用 `mesh.scale` 编辑模式缩放）

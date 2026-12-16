@@ -127,7 +127,7 @@ depth=FRONT 会开 show_in_front，描图时挡在模型前面；描完用
 - **镜像必勾范围限制**：否则调中间点会把另一半拉裂。
 - **配件镜像前先 `set_origin GEOMETRY`**。
 - **眼睛镜像要设 mirror_object**。
-- **物体模式缩放过必须 `transform.apply scale`**：否则后续修改器全变形。
+- **缩放一律用 `mesh.scale`（编辑模式缩放，不动 obj.scale）**；若已有非 1 缩放（旧做法）必须 `transform.apply scale`，否则后续修改器全变形。
 - **不要用中文命名**：名字要能稳定引用。
 - **小配件细分到 3 级就够**：再高面数暴涨且不好改。
 

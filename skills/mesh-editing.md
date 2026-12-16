@@ -62,7 +62,7 @@ bkit_edit target=对象 domain=mesh verb=select props={"mode":"NONE"}        # �
 | 平面切分 | `mesh.bisect {plane_co:[0,0,0], plane_no:[0,0,1]}` | 平刀切一刀；`clear_inner`/`clear_outer` 删掉一侧 |
 | 圆环化 | `mesh.circle {verts:[...], radius:1.0}` | 把一圈点排成正圆；不传 verts 用当前选择 |
 | 衰减变换 | `mesh.transform {verts:[...], matrix:..., center:[0,0,0], falloff_radius:1.0, falloff_type:"SMOOTH"}` | 按到中心的距离加权；不给 radius 就是等量移动 |
-| 编辑模式缩放 | `mesh.scale {verts:[...], scale:[2,2,2], center:[...]}` | 围绕中心缩放选中顶点（省略 verts 用当前选区），**不改 obj.scale**；物体模式缩放用 `transform.set {scale}` |
+| 编辑模式缩放 | `mesh.scale {verts:[...], scale:[2,2,2], center:[...]}` | 围绕中心缩放选中顶点（省略 verts 用当前选区），**不改 obj.scale**；缩放一律用这个，不要用 `transform.set {scale}`（物体模式缩放） |
 | 内插 | `mesh.inset {thickness:0.05, faces:[...]}` | thickness 米 |
 | 倒角 | `mesh.bevel {width:0.02, segments:2, edges:[...]}` | width 米 / segments 1–6 |
 | 环切 | `meshx.loop_cut {at:1, axis:"X"}` | at=第几段、axis=X/Y/Z |
