@@ -14,10 +14,10 @@ bkit 是 Blender 的命令桥。每次编辑指定一个对象和一个动词。
 |---|---|
 | `bkit_catalog` | 查域 / 动词 / 参数 schema（别凭记忆猜参数） |
 | `bkit_query` | 读取场景、对象、修改器、拓扑、顶点、网格质量、表面关系和世界空间边界 `bounds` |
-| `bkit_edit` | 一个对象 × 一个动词 |
+| `bkit_edit` | 一个对象 × 一个动词；`workflow` 域（start/measure/plan/review/check/finish/done/state/reset）做阶段门禁；`ui.view` 设视口视角 |
 | `bkit_txn` | 每批最多 32 步，默认预检，`dry_run=false` 才执行 |
 | `bkit_verify` | 对象与修改器判据、尺寸/位置/材质、ground_gap / surface_overlap / surface_relation / mesh_quality |
-| `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径、`object` 自动取景）；`viewport=true` 直接截当前 3D 视口（GUI Blender，快，不渲染） |
+| `bkit_see` | 相机渲染出图（宽度、高度、引擎、采样、保存路径、`object` 自动取景）；`viewport=true` 直接截当前 3D 视口（不渲染、即时，OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式均返回 PNG）；返回图片走 MCP 原生 image block |
 | `bkit_instances` / `bkit_use` | 多个 Blender 窗口时选目标 |
 | `bkit_skill` / `bkit_content` | 读取分卡、命令集、角色或工作流 |
 | `bkit_exec` | 运行 Python，默认关闭 |

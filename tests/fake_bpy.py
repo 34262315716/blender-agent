@@ -53,6 +53,35 @@ class Vector(list):
             return Vector([value * other for value in self])
         return NotImplemented
 
+    def normalized(self):
+        length = self.length or 1.0
+        return Vector([value / length for value in self])
+
+    def cross(self, other):
+        return Vector([
+            self[1] * other[2] - self[2] * other[1],
+            self[2] * other[0] - self[0] * other[2],
+            self[0] * other[1] - self[1] * other[0],
+        ])
+
+    def dot(self, other):
+        return sum(a * b for a, b in zip(self, other))
+
+    def to_track_quat(self, track="-Z", up="Y"):
+        if track != "-Z" or up != "Y":
+            raise ValueError("fake Vector.to_track_quat only supports -Z/Y")
+        forward = self.normalized()
+        z_axis = -forward
+        x_axis = Vector((0.0, 0.0, 1.0)).cross(z_axis)
+        if x_axis.length < 1e-9:
+            x_axis = Vector((1.0, 0.0, 0.0))
+        x_axis = x_axis.normalized()
+        y_axis = z_axis.cross(x_axis)
+        matrix = Matrix([[x_axis[0], y_axis[0], z_axis[0]],
+                         [x_axis[1], y_axis[1], z_axis[1]],
+                         [x_axis[2], y_axis[2], z_axis[2]]])
+        return _quat_from_matrix(matrix)
+
 
 class Matrix:
     def __init__(self, rows):
@@ -151,6 +180,37 @@ class Euler(list):
         ry = Matrix([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
         rz = Matrix([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
         return rx @ ry @ rz
+
+
+def _quat_from_matrix(matrix):
+    """Rotation matrix -> quaternion (w, x, y, z), for fake Vector.to_track_quat."""
+    m = matrix.rows
+    trace = m[0][0] + m[1][1] + m[2][2]
+    if trace > 0:
+        s = math.sqrt(trace + 1.0) * 2.0
+        w = 0.25 * s
+        x = (m[2][1] - m[1][2]) / s
+        y = (m[0][2] - m[2][0]) / s
+        z = (m[1][0] - m[0][1]) / s
+    elif m[0][0] > m[1][1] and m[0][0] > m[2][2]:
+        s = math.sqrt(1.0 + m[0][0] - m[1][1] - m[2][2]) * 2.0
+        w = (m[2][1] - m[1][2]) / s
+        x = 0.25 * s
+        y = (m[0][1] + m[1][0]) / s
+        z = (m[0][2] + m[2][0]) / s
+    elif m[1][1] > m[2][2]:
+        s = math.sqrt(1.0 + m[1][1] - m[0][0] - m[2][2]) * 2.0
+        w = (m[0][2] - m[2][0]) / s
+        x = (m[0][1] + m[1][0]) / s
+        y = 0.25 * s
+        z = (m[1][2] + m[2][1]) / s
+    else:
+        s = math.sqrt(1.0 + m[2][2] - m[0][0] - m[1][1]) * 2.0
+        w = (m[1][0] - m[0][1]) / s
+        x = (m[0][2] + m[2][0]) / s
+        y = (m[1][2] + m[2][1]) / s
+        z = 0.25 * s
+    return Quaternion([w, x, y, z])
 
 
 class Quaternion(list):
@@ -803,6 +863,7 @@ def _bm_cycles(edges):
 class FakeVertex:
     def __init__(self, co):
         self._co = Vector(co)
+        self.select = False
 
     @property
     def co(self):
@@ -816,6 +877,7 @@ class FakeVertex:
 class FakeEdge:
     def __init__(self, vertices):
         self.vertices = tuple(vertices)
+        self.select = False
 
 
 class FakePolygon:
@@ -2073,10 +2135,19 @@ class FakeShading:
         })
 
 
+class FakeRegionView3D:
+    def __init__(self):
+        self.view_rotation = Quaternion([1.0, 0.0, 0.0, 0.0])
+        self.view_location = Vector([0.0, 0.0, 0.0])
+        self.view_distance = 10.0
+        self.view_perspective = "PERSP"
+
+
 class FakeSpaceView3D:
     def __init__(self):
         self.type = "VIEW_3D"
         self.shading = FakeShading()
+        self.region_3d = FakeRegionView3D()
         self.view_location = [0.0, 0.0, 0.0]
         self.view_distance = 10.0
 

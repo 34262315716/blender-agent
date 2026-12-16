@@ -150,3 +150,30 @@ camera.set name=CAM_Hero active=true
 - 同一物体可以连续调用多次编辑/查询工具（PTC 同一程序里顺序执行）。
 - 预览可用 `bkit_see view=angles object=<物体> shading=solid` 一次出四视图对照。
 
+## 工作流门禁（2026-12-16）
+
+用 `workflow` 域把「测量 → 计划 → 逐件建模 → 强制回顾 → 验收」做成工具层硬门禁（opt-in，未 `workflow.start` 前不生效）：
+
+```text
+workflow.start {reference: "参考图路径"}
+workflow.measure {data: {部件: 尺寸/比例/位置}}        # 测量表 → 进入 plan 阶段
+workflow.plan {parts: [{name, approach, acceptance}], review_every: 5}   # 冻结计划 → model 阶段
+# 逐件建模：object.create（自动聚焦）→ 点线面编辑 ...
+workflow.review {gaps: ["差距1", "差距2"], reference: "局部裁切图"}    # 每 review_every 次编辑必须回顾原图
+workflow.check {passed: true, evidence: {dimensions: [...]}}          # 当前件自检通过
+bkit_focus {finish: true} → 下一件
+workflow.finish → workflow.done
+```
+
+- 门禁（E_GATE）：非 model 阶段拒绝编辑；每 `review_every` 次编辑未 review 拒绝下一次编辑；焦点物体未 check 通过拒绝释放/切换焦点；激活期间 `bkit_exec` 被拒。
+- 计划是数据：每件 `approach` / `acceptance` 可不同；冻结的是外层节奏，不是每件步骤。
+- 门禁只管节奏，不限制动词选择；点线面动词照常用。
+
+## 编辑模式「看见」与视角（2026-12-16）
+
+- `bkit_query {target: "object", what: "selection", name: "<物体>"}`：只读返回当前模式 + 选中点/边/面索引与统计（OBJECT/EDIT 都可用）。
+- 点线面操作（`mesh.transform` / `extrude` / `inset` / `bevel` / `triangulate`）省略元素参数时默认作用于当前选区；无选区时回退全部。
+- `ui.view {direction: "front"|"iso"|..., object: "<物体>", distance, perspective: "PERSP"|"ORTHO"}`：自由设视口视角；`ui.view {yaw, pitch}` 可绕轨道角度。
+- 视口快照：`bkit_see {viewport: true}`（或 `ui.screenshot`）直接截当前 3D 视口，不渲染、不吃光效；OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式都返回 PNG。
+- `bkit_see` 返回的图片走 MCP 原生 image block，模型可直接看到；`ui.shading {type: "SOLID"}` 可去掉材质/灯光干扰。
+

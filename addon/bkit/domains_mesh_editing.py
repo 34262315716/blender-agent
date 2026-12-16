@@ -558,7 +558,9 @@ def _transform(obj: Any, props: dict) -> dict:
         total = len(read.vertices)
         picked = props.get("verts")
         if picked is None:
-            indices = list(range(total))
+            indices = selected_indices(obj, "verts")
+            if not indices:
+                indices = list(range(total))
         else:
             indices = _indices(picked, total, "verts", allow_empty=False)
         if not indices:
@@ -1312,6 +1314,52 @@ def query(obj: Any, what: str, props: dict, cache: dict | None = None) -> dict:
                     "index_source": source, "editable": source == "ORIGINAL",
                     **_mesh_quality(read, topology, props)}
     raise CommandError("E_BAD_ARGS", f"unsupported topology query {what!r}")
+
+
+def selected_indices(obj: Any, kind: str) -> list[int]:
+    """Indices of selected elements (verts/edges/faces) in the current mode."""
+    mesh = getattr(obj, "data", None)
+    if mesh is None:
+        return []
+    if getattr(mesh, "is_editmode", False):
+        bm = bmesh.from_edit_mesh(mesh)
+        items = getattr(bm, kind)
+        return [index for index, item in enumerate(items)
+                if getattr(item, "select", False)]
+    attr = {"verts": "vertices", "edges": "edges", "faces": "polygons"}[kind]
+    items = getattr(mesh, attr, [])
+    return [index for index, item in enumerate(items)
+            if getattr(item, "select", False)]
+
+
+def selection_query(obj: Any) -> dict:
+    """Read-only: current mode plus selected element indices and counts."""
+    mesh = _mesh(obj)
+    mode = str(getattr(obj, "mode", "OBJECT"))
+    if getattr(mesh, "is_editmode", False):
+        bm = bmesh.from_edit_mesh(mesh)
+        bm.verts.ensure_lookup_table()
+        bm.edges.ensure_lookup_table()
+        bm.faces.ensure_lookup_table()
+        lists = (("verts", list(bm.verts)), ("edges", list(bm.edges)),
+                 ("faces", list(bm.faces)))
+    else:
+        lists = (("verts", list(mesh.vertices)), ("edges", list(mesh.edges)),
+                 ("faces", list(mesh.polygons)))
+    selected = {}
+    total = {}
+    for name, items in lists:
+        picked = [index for index, item in enumerate(items)
+                  if getattr(item, "select", False)]
+        selected[name] = picked
+        total[name] = len(items)
+    return {"object": _mesh_name(obj), "mode": mode,
+            "selected": selected,
+            "counts": {name: len(picked) for name, picked in selected.items()},
+            "total": total,
+            "selected_verts": len(selected["verts"]),
+            "selected_edges": len(selected["edges"]),
+            "selected_faces": len(selected["faces"])}
 
 
 # --------------------------------------------------------------------- install

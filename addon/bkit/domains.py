@@ -1165,6 +1165,16 @@ def _mesh_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         # indices are the ones bkit_query / object.create handed out.
         face_ids = plan.index_selection(props.get("faces"), len(mesh.faces), "faces")
         edge_ids = plan.index_selection(props.get("edges"), len(mesh.edges), "edges")
+        if face_ids is None:
+            picked_faces = [index for index, face in enumerate(mesh.faces)
+                            if getattr(face, "select", False)]
+            if picked_faces:
+                face_ids = picked_faces
+        if edge_ids is None:
+            picked_edges = [index for index, edge in enumerate(mesh.edges)
+                            if getattr(edge, "select", False)]
+            if picked_edges:
+                edge_ids = picked_edges
         faces = [mesh.faces[index] for index in face_ids] if face_ids is not None else list(mesh.faces)
         edges = [mesh.edges[index] for index in edge_ids] if edge_ids is not None else list(mesh.edges)
         mode = None
@@ -2850,8 +2860,12 @@ def _ui_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError("E_BAD_ARGS", f"directory does not exist: {directory}")
         override = {"window": window, "screen": window.screen, "area": area}
         regions = list(getattr(area, "regions", []) or [])
-        if regions:
-            override["region"] = regions[0]
+        window_region = next(
+            (region for region in regions if getattr(region, "type", "") == "WINDOW"), None)
+        if window_region is None and regions:
+            window_region = regions[0]
+        if window_region is not None:
+            override["region"] = window_region
         try:
             with bpy.context.temp_override(**override):
                 bpy.ops.screen.screenshot_area(filepath=path)
@@ -2914,18 +2928,19 @@ def _ui_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         if not name:
             raise CommandError("E_BAD_ARGS", "jump_to_object needs object")
         item = _object(name)
+        rv3d = _ui_region_3d(space)
         target_location = item.matrix_world.translation
-        space.view_location = target_location
+        rv3d.view_location = target_location
         size = max(max(item.dimensions), 0.1)
-        space.view_distance = size * 2.5 + 1.0
+        rv3d.view_distance = size * 2.5 + 1.0
         selected = True
         try:
             item.select_set(True)
             bpy.context.view_layer.objects.active = item
         except (AttributeError, RuntimeError):
             selected = False
-        return {"object": item.name, "view_location": list(target_location),
-                "view_distance": space.view_distance, "selected": selected}
+        return {"object": item.name, "view_location": list(rv3d.view_location),
+                "view_distance": rv3d.view_distance, "selected": selected}
     if verb == "shading":
         window = _ui_window()
         area = _ui_area(window, props.get("area", "VIEW_3D"))
@@ -2951,10 +2966,83 @@ def _ui_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         except (AttributeError, TypeError, ValueError) as exc:
             raise CommandError("E_BAD_ARGS", f"cannot set shading.type: {exc}") from exc
         return {"type": wanted, "previous": previous, "area": area.type}
+    if verb == "view":
+        window = _ui_window()
+        area = _ui_area(window, "VIEW_3D", props.get("index", 0))
+        space = _ui_space(area)
+        if str(getattr(space, "type", "")) != "VIEW_3D":
+            raise CommandError("E_BAD_ARGS", f"area {area.type} is not a 3D viewport")
+        rv3d = _ui_region_3d(space)
+        before = {"view_location": list(rv3d.view_location),
+                  "view_distance": float(rv3d.view_distance),
+                  "view_perspective": str(rv3d.view_perspective),
+                  "view_rotation": list(rv3d.view_rotation)}
+        direction_name = None
+        direction = None
+        if "direction" in props:
+            key = str(props["direction"]).strip().lower()
+            if key not in VIEW_DIRECTIONS:
+                raise CommandError("E_BAD_ARGS",
+                                   f"unknown direction {key!r}; use {sorted(VIEW_DIRECTIONS)}")
+            direction_name = key
+            direction = Vector(VIEW_DIRECTIONS[key])
+        elif "yaw" in props or "pitch" in props:
+            yaw = math.radians(float(props.get("yaw", 0.0)))
+            pitch = math.radians(float(props.get("pitch", 0.0)))
+            if not -90.0 <= math.degrees(pitch) <= 90.0:
+                raise CommandError("E_BAD_ARGS", "pitch must be between -90 and 90 degrees")
+            direction = Vector((math.sin(yaw) * math.cos(pitch),
+                                -math.cos(yaw) * math.cos(pitch),
+                                math.sin(pitch)))
+        if direction is not None:
+            view_direction = -direction.normalized()
+            rv3d.view_rotation = view_direction.to_track_quat("-Z", "Y")
+        if "object" in props:
+            item = _object(str(props["object"]).strip())
+            rv3d.view_location = item.matrix_world.translation
+            size = max(max(item.dimensions), 0.1)
+            rv3d.view_distance = size * 2.5 + 1.0
+        if "location" in props:
+            rv3d.view_location = Vector(props["location"])
+        if "distance" in props:
+            distance = float(props["distance"])
+            if not math.isfinite(distance) or distance <= 0.0:
+                raise CommandError("E_BAD_ARGS", "distance must be a positive finite number")
+            rv3d.view_distance = distance
+        if "perspective" in props:
+            wanted = str(props["perspective"]).strip().upper()
+            if wanted not in VIEW_PERSPECTIVES:
+                raise CommandError("E_BAD_ARGS",
+                                   f"perspective must be one of {list(VIEW_PERSPECTIVES)}")
+            rv3d.view_perspective = wanted
+        return {"direction": direction_name,
+                "view_location": list(rv3d.view_location),
+                "view_distance": float(rv3d.view_distance),
+                "view_perspective": str(rv3d.view_perspective),
+                "view_rotation": list(rv3d.view_rotation),
+                "before": before}
     raise CommandError("E_BAD_ARGS", f"unsupported ui verb {verb!r}")
 
 
 SHADING_TYPES = ("WIREFRAME", "SOLID", "MATERIAL", "RENDERED")
+VIEW_DIRECTIONS = {
+    "front": (0.0, -1.0, 0.0),
+    "back": (0.0, 1.0, 0.0),
+    "right": (1.0, 0.0, 0.0),
+    "left": (-1.0, 0.0, 0.0),
+    "top": (0.0, 0.0, 1.0),
+    "bottom": (0.0, 0.0, -1.0),
+    "iso": (1.0, -1.0, 0.75),
+    "iso_back": (-1.0, 1.0, 0.75),
+}
+VIEW_PERSPECTIVES = ("PERSP", "ORTHO")
+
+
+def _ui_region_3d(space: Any) -> Any:
+    rv3d = getattr(space, "region_3d", None)
+    if rv3d is None:
+        raise CommandError("E_NOT_FOUND", "the 3D viewport has no region_3d")
+    return rv3d
 
 
 # --------------------------------------------------------------- preferences
@@ -3276,6 +3364,19 @@ def _ui_precheck(target: str, verb: str, props: dict) -> None:
     elif verb == "jump_to_object":
         if not str(props.get("object", "")).strip():
             raise CommandError("E_BAD_ARGS", "jump_to_object needs object")
+    elif verb == "view":
+        if "direction" in props:
+            key = str(props["direction"]).strip().lower()
+            if key not in VIEW_DIRECTIONS:
+                raise CommandError("E_BAD_ARGS",
+                                   f"unknown direction {key!r}; use {sorted(VIEW_DIRECTIONS)}")
+        if "perspective" in props:
+            wanted = str(props["perspective"]).strip().upper()
+            if wanted not in VIEW_PERSPECTIVES:
+                raise CommandError("E_BAD_ARGS",
+                                   f"perspective must be one of {list(VIEW_PERSPECTIVES)}")
+        if "distance" in props and float(props["distance"]) <= 0.0:
+            raise CommandError("E_BAD_ARGS", "distance must be positive")
 
 
 def _prefs_precheck(target: str, verb: str, props: dict) -> None:
@@ -3847,10 +3948,12 @@ DOMAINS: dict[str, dict] = {
             "jump_to_object": {"object": Str},
             "shading": {"area": Str, "type": Str},
             "list_areas": {},
+            "view": {"direction": Str, "yaw": Float, "pitch": Float, "location": Vec3,
+                     "distance": Float, "perspective": Str, "object": Str, "index": Int},
         },
         "target_kind": "ui",
         "no_target_verbs": ("screenshot", "area_type", "workspace", "jump_to_object",
-                            "shading", "list_areas"),
+                            "shading", "list_areas", "view"),
         "precheck": _ui_precheck,
         "apply": _ui_apply,
     },
@@ -4024,3 +4127,7 @@ _ext_mesh_editing.install(DOMAINS["mesh"])
 # lattice domain: control-point deform cages
 from bkit import domains_lattice as _ext_lattice
 DOMAINS.update(_ext_lattice.DOMAINS)
+
+# workflow gates: opt-in measure -> plan -> model -> review -> verify
+from bkit import domains_workflow as _ext_workflow
+DOMAINS.update(_ext_workflow.DOMAINS)

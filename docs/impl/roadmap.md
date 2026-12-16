@@ -1,12 +1,12 @@
 # 当前进度与能力清单
 
-> 2026-12-15 更新。本文写当前状态；设计稿见 [05-roadmap.md](../history/design/05-roadmap.md)。
+> 2026-12-16 更新。本文写当前状态；设计稿见 [05-roadmap.md](../history/design/05-roadmap.md)。
 
 ## 规模
 
-- 41 个域、276 个动词、13 个 MCP 工具。
+- 42 个域、287 个动词、13 个 MCP 工具。
 - 技能卡 106 张：51 张流程/技术卡 + 55 张风格卡（来自 arjun988/blender-skills，MIT）。
-- 753 项单元测试通过；37 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
+- 787 项单元测试通过；41 个 `tests/blender_*.py` 真机脚本在 Blender 5.3.0 通过。
 - 目标宿主：Blender 5.3.0（`E:\program\BLENDER\blender.exe`）。
 
 ## 域清单
@@ -30,7 +30,7 @@
 | `file` | 4 | save, save_as, new, quit |
 | `vse` | 11 | create_editor, add_movie, add_image, add_sound, add_effect, set, trim, split, remove, list, set_render |
 | `grease_pencil` | 6 | create, add_layer, add_frame, set_stroke, list, to_mesh |
-| `ui` | 6 | screenshot, area_type, workspace, jump_to_object, shading, list_areas |
+| `ui` | 7 | screenshot, area_type, workspace, jump_to_object, shading, list_areas, view |
 | `preferences` | 6 | addon_enable, addon_disable, get, set, list_addons, theme |
 | `text` | 5 | create, write, run, list, remove |
 | `operator` | 1 | call |
@@ -54,6 +54,7 @@
 | `pointcloud` | 3 | create, add_points, list |
 | `hair_curves` | 3 | create, set_points, list |
 | `lattice` | 5 | create, set, set_point, list, info |
+| `workflow` | 9 | start, measure, plan, review, check, finish, done, state, reset |
 
 ## 验证命令
 

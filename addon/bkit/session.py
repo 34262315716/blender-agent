@@ -9,6 +9,7 @@ _reload = None
 _modifier_rev: dict = {}
 _modifier_seen: dict = {}
 _focus: str | None = None
+_workflow: dict | None = None
 
 
 def focus_get():
@@ -27,6 +28,27 @@ def focus_set(name):
 def focus_clear():
     global _focus
     _focus = None
+
+
+def workflow_get():
+    """Current workflow state, or None when no workflow was started."""
+    return _workflow
+
+
+def workflow_set(value):
+    global _workflow
+    _workflow = value
+
+
+def workflow_clear():
+    global _workflow
+    _workflow = None
+
+
+def workflow_count_edit():
+    """Count one edit toward the next forced review."""
+    if _workflow is not None and _workflow.get("active"):
+        _workflow["edit_count"] = int(_workflow.get("edit_count", 0)) + 1
 
 
 def _modifier_key(obj):
@@ -101,10 +123,11 @@ def saved(path):
 
 
 def loaded(_path):
-    global _edited, _reload, _focus
+    global _edited, _reload, _focus, _workflow
     _edited = False
     _reload = None
     _focus = None
+    _workflow = None
     _modifier_rev.clear()
     _modifier_seen.clear()
 

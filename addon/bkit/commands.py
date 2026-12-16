@@ -186,6 +186,11 @@ def _query_one(args: dict, cache: dict) -> dict:
         if not isinstance(props, dict):
             raise CommandError("E_BAD_ARGS", "props must be an object")
         return domains_mesh_editing.query(_object(name), what, props, cache)
+    if target == "object" and what == "selection":
+        name = args.get("name")
+        if not isinstance(name, str) or not name:
+            raise CommandError("E_BAD_ARGS", "name is required")
+        return domains_mesh_editing.selection_query(_object(name))
     if target == "object" and what == "vertices":
         name = args.get("name")
         if not isinstance(name, str) or not name:
@@ -278,11 +283,56 @@ def _focus_gate(target: str, domain: str, verb: str) -> None:
         f"before editing {target!r} ({domain}.{verb})")
 
 
+EDIT_EXEMPT_VERBS = ("list", "get", "status", "export", "preview", "still",
+                     "animation", "info")
+
+
+def _is_edit_call(domain: str, verb: str) -> bool:
+    """Whether a verb changes scene geometry/state in a way the workflow counts."""
+    if domain in ("workflow", "file", "ui", "preferences"):
+        return False
+    return verb not in EDIT_EXEMPT_VERBS
+
+
+def _workflow_gate(domain: str, verb: str) -> None:
+    state = session.workflow_get()
+    if not state or not state.get("active"):
+        return
+    if not _is_edit_call(domain, verb):
+        return
+    phase = state.get("phase")
+    if phase != "model":
+        raise CommandError(
+            "E_GATE",
+            f"workflow phase is {phase!r}; edits are only allowed in the model phase; "
+            "complete workflow.measure and freeze workflow.plan first")
+    review_every = int(state.get("review_every", 5))
+    if int(state.get("edit_count", 0)) >= review_every:
+        raise CommandError(
+            "E_GATE",
+            f"review required: {state.get('edit_count')} edits since the last review "
+            f"(limit {review_every}); call workflow.review with reference + gaps first")
+
+
+def _workflow_focus_gate(focus: str | None) -> None:
+    """Refuse to release/switch focus while the current part is unchecked."""
+    state = session.workflow_get()
+    if not state or not state.get("active"):
+        return
+    if state.get("phase") != "model":
+        return
+    if focus and state.get("checked_object") != focus:
+        raise CommandError(
+            "E_GATE",
+            f"current part {focus!r} is not checked; call workflow.check passed=true first")
+
+
 def cmd_focus(args: dict) -> dict:
     """Single-object lock: set, finish or report the current focus object."""
     session.require_ready()
     if args.get("finish"):
         previous = session.focus_get()
+        _workflow_focus_gate(previous)
         session.focus_clear()
         return {"finished": previous, "focus": None}
     name = args.get("object")
@@ -292,6 +342,7 @@ def cmd_focus(args: dict) -> dict:
         name = name.strip()
         if bpy.data.objects.get(name) is None:
             raise CommandError("E_NOT_FOUND", f"no object named {name!r}")
+        _workflow_focus_gate(session.focus_get())
         session.focus_set(name)
         return {"focus": name, "object": name}
     return {"focus": session.focus_get()}
@@ -303,6 +354,7 @@ def cmd_edit(args: dict) -> dict:
     domain, verb = args.get("domain", ""), args.get("verb", "")
     target = args.get("target", "")
     _focus_gate(target, domain, verb)
+    _workflow_gate(domain, verb)
     result = domains.edit(target, domain, verb, args.get("props") or {})
     if domain == "object" and verb == "create" and target:
         session.focus_set(target)
@@ -317,6 +369,8 @@ def cmd_edit(args: dict) -> dict:
             session.saved(bpy.data.filepath)
     elif verb not in ("list", "get", "status", "export", "preview", "still", "animation"):
         session.mark_edited(f"bkit {domain}.{verb}")
+    if _is_edit_call(domain, verb):
+        session.workflow_count_edit()
     return result
 
 
@@ -338,6 +392,7 @@ def cmd_txn(args: dict) -> dict:
     for index, step in enumerate(steps):
         try:
             _focus_gate(step.get("target", ""), step.get("domain", ""), step.get("verb", ""))
+            _workflow_gate(step.get("domain", ""), step.get("verb", ""))
         except CommandError as exc:
             raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
     if dry_run:
@@ -349,6 +404,9 @@ def cmd_txn(args: dict) -> dict:
         if created:
             session.focus_set(created)
     session.mark_edited()
+    for step in steps:
+        if _is_edit_call(step.get("domain", ""), step.get("verb", "")):
+            session.workflow_count_edit()
     return {"dry_run": False, "applied": len(steps)}
 
 
@@ -870,8 +928,12 @@ def _see_viewport(args: dict) -> dict:
                             int(args.get("index", 0)))
     override = {"window": window, "screen": window.screen, "area": area}
     regions = list(getattr(area, "regions", []) or [])
-    if regions:
-        override["region"] = regions[0]
+    window_region = next(
+        (region for region in regions if getattr(region, "type", "") == "WINDOW"), None)
+    if window_region is None and regions:
+        window_region = regions[0]
+    if window_region is not None:
+        override["region"] = window_region
     temporary = ""
     if out_path:
         written = out_path
@@ -1093,6 +1155,10 @@ def cmd_exec(args: dict) -> dict:
     import io
 
     session.require_ready()
+    state = session.workflow_get()
+    if state and state.get("active"):
+        raise CommandError(
+            "E_GATE", "bkit_exec is not allowed while a workflow is active; use mesh verbs")
     entry = bpy.context.preferences.addons.get("bkit")
     options = entry.preferences if entry is not None else None
     if options is None or not getattr(options, "allow_exec", False):

@@ -1,6 +1,6 @@
 # 07 · 工具面
 
-> 2026-12-15 更新。bkit 0.2.0 提供 13 个 MCP 工具，具体编辑能力按域展开。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
+> 2026-12-16 更新。bkit 0.2.0 提供 13 个 MCP 工具，具体编辑能力按域展开（42 域 287 动词）。可用 `bkit_catalog` 查询当前插件支持的动词和参数。
 
 ## 工具清单
 
@@ -12,7 +12,7 @@
 | `bkit_focus` | 单物体聚焦锁：create 自动锁定新物体，改别的物体要 finish | ✅ |
 | `bkit_txn` | 批量 ≤32 步，默认预检，成功后可一次撤销 | ✅ P0 |
 | `bkit_verify` | 按判据验收 | ✅ P0 |
-| `bkit_see` | 相机渲染回传 PNG；传 `object` 时自动取景 | ✅ P0 |
+| `bkit_see` | 相机渲染回传 PNG（MCP 原生 image block）；传 `object` 时自动取景；`viewport=true` 截当前 3D 视口（六种模式均可） | ✅ P0 |
 | `bkit_instances` | 列出在线实例、进程 ID、端口和文件路径 | 客户端 |
 | `bkit_use` | 为后续 MCP 调用选择 Blender 实例 | 客户端 |
 | `bkit_launch` | 查找 blender.exe 并启动 Blender（自动启用 bkit），等待桥接就绪 | 客户端 |

@@ -77,7 +77,8 @@ _QUERY_FIELDS = {
     "target": {"type": "string", "enum": ["scene", "object"]},
     "what": {"type": "string", "enum": ["list", "get", "modifiers", "bounds", "faces", "edges",
                                         "vertices", "geometry", "mesh_quality", "uv_quality",
-                                        "surface_relation", "neighbors", "loops", "connected", "path"]},
+                                        "surface_relation", "neighbors", "loops", "connected", "path",
+                                        "selection"]},
     "props": {"type": "object", "description": "Topology options go here. vertices supports source ORIGINAL/EVALUATED, space LOCAL/WORLD, and axis + min/max filtering. surface_relation requires other and accepts direction/support_tolerance/support_fraction/support_normal_dot."},
     "name": {"type": "string", "description": "Required for object queries."},
     "limit": {"type": "integer", "minimum": 1},
@@ -98,7 +99,7 @@ TOOLS = [
     },
     {
         "name": "bkit_query",
-        "description": "Read scene, object, vertex coordinates, mesh quality, geometry and topology. Bounds uses evaluated world coordinates. faces, edges, vertices and geometry page with limit and offset. Vertex source and index space are explicit. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
+        "description": "Read scene, object, vertex coordinates, mesh quality, geometry and topology. Bounds uses evaluated world coordinates. faces, edges, vertices and geometry page with limit and offset. what=selection returns the current mode plus selected verts/edges/faces indices and counts (works in OBJECT and EDIT mode). Vertex source and index space are explicit. Pass target + what for one query, or queries alone for 1..32 ordered read-only results. Group topology queries by mesh to reuse the graph. A failed item aborts the batch.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -176,7 +177,7 @@ TOOLS = [
     },
     {
         "name": "bkit_see",
-        "description": "Render a camera to a PNG. Returns base64, or writes to path when given. A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply. Pass viewport=true to capture the current 3D viewport instantly instead of rendering (GUI Blender only).",
+        "description": "Render a camera to a PNG. Returns an MCP image block (or writes to path when given). A temporary engine, sample count or camera is restored after the render. Pass object to auto-frame that mesh with a temporary camera (no scene camera needed); that render also marks the object's modifier stack as viewed, allowing modifier.apply. Pass viewport=true to capture the current 3D viewport instantly instead of rendering; it returns a PNG in every Blender mode (object, edit, sculpt, vertex paint, weight paint, texture paint). Use ui.view to set the view direction first.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -284,6 +285,28 @@ def _reply(payload: dict) -> None:
 
 def _error(request_id, code: int, message: str) -> None:
     _reply({"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}})
+
+
+def _content_for(response: dict) -> list[dict]:
+    """MCP content for one bkit response: text JSON plus a native image block.
+
+    bkit_see returns base64 in result.image. Returning it only as text forces
+    the model to read a megabyte of base64; an MCP image block lets the
+    harness attach the picture directly.
+    """
+    result = response.get("result") if isinstance(response, dict) else None
+    image = None
+    if isinstance(result, dict) and isinstance(result.get("image"), str) and result["image"]:
+        image = result["image"]
+        trimmed = dict(response)
+        trimmed_result = dict(result)
+        trimmed_result.pop("image", None)
+        trimmed["result"] = trimmed_result
+        response = trimmed
+    content = [{"type": "text", "text": json.dumps(response, ensure_ascii=False)}]
+    if image:
+        content.append({"type": "image", "data": image, "mimeType": "image/png"})
+    return content
 
 
 def handle(request: dict) -> None:
@@ -441,7 +464,6 @@ def handle(request: dict) -> None:
                 },
             })
             return
-        text = json.dumps(response, ensure_ascii=False)
         failed = not response.get("ok", False)
         if lookup and not failed:
             failed = not response["result"]["response"]["ok"]
@@ -449,7 +471,7 @@ def handle(request: dict) -> None:
             "jsonrpc": "2.0",
             "id": request_id,
             "result": {
-                "content": [{"type": "text", "text": text}],
+                "content": _content_for(response),
                 "isError": failed,
             },
         })

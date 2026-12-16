@@ -1,5 +1,17 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 工作流门禁、视图控制与编辑模式看见能力
+
+- 新增 `workflow` 域（9 个动词）：`start` / `measure` / `plan` / `review` / `check` / `finish` / `done` / `state` / `reset`，阶段状态机 measure → plan → model → verify → done。
+  - 门禁（E_GATE）：workflow 激活后，非 model 阶段拒绝一切编辑；每 `review_every` 次编辑未 `workflow.review` 拒绝下一次编辑；当前焦点物体未 `workflow.check passed=true` 前拒绝释放焦点；激活期间 `bkit_exec` 被拒。
+  - 计划是数据：`workflow.plan {parts:[{name, approach?, acceptance?}], review_every?}`，每件做法可不同；`workflow.review {gaps:[...]}` 重置计数；`workflow.check {passed, evidence?}` 记录自检证据。
+- 新增 `ui.view`：自由设视角 `direction`（front/back/left/right/top/bottom/iso/iso_back）或 `yaw`/`pitch`，`object` 取景、`location`、`distance`、`perspective`（PERSP/ORTHO）；返回 view_rotation/view_location/view_distance/view_perspective。
+- 修复 `ui.jump_to_object` 写 `space.view_location`（SpaceView3D 无此属性）→ 改用 `space.region_3d`；`ui.screenshot` / `bkit_see viewport=true` 的 region override 改选 WINDOW 区域（原取 regions[0]=HEADER）。
+- `bkit_query` 新增 `target=object what=selection`：只读返回当前模式、选中点/边/面索引与统计（OBJECT 与 EDIT 模式都可用）。
+- 统一「当前选中」语义：`mesh.transform` / `mesh.extrude` / `mesh.inset` / `mesh.bevel` / `mesh.triangulate` 省略元素参数时默认作用于当前选区（无选区时回退全部）。
+- `client/bkit_mcp.py`：`bkit_see` 返回的 `result.image` 改为 MCP 原生 image content block（`{type:"image", data, mimeType:"image/png"}`），文本 JSON 去掉 base64；模型可直接看到图片。
+- 新增测试：`tests/test_workflow_view.py`（18 项）、`tests/blender_workflow_view_check.py`、`tests/blender_viewport_modes_check.py`（GUI 六模式 OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 视口快照均返回 PNG）。
+
 ## 未发布 · 2026-12-16 · 环线工作流与取景能力
 
 - `meshx.loop_cut` 返回环线索引（ring_verts/ring_edges）；`mesh.transform` 支持 `offset`/`scale` 三轴参数（无需手写矩阵）；`mesh.select` 支持 `box` 局部包围盒选区；`bkit_see` 支持 `objects` 多物体联合取景；object get 返回 mode。
