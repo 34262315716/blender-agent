@@ -242,9 +242,10 @@ class Quaternion(list):
 
 
 class FakeBMVert:
-    def __init__(self, co):
+    def __init__(self, co, select=False):
         self.co = Vector(co)
         self.index = -1
+        self.select = bool(select)
 
     def __iter__(self):
         return iter(self.co)
@@ -254,6 +255,24 @@ class FakeBMVert:
 
     def __getitem__(self, key):
         return self.co[key]
+
+
+class FakeBMFace(tuple):
+    """Face index tuple that also carries Blender's per-face select flag."""
+
+    def __new__(cls, values, select=False):
+        obj = super().__new__(cls, (int(value) for value in values))
+        obj.select = bool(select)
+        return obj
+
+
+class FakeBMEdge(tuple):
+    """Edge endpoint tuple that also carries Blender's per-edge select flag."""
+
+    def __new__(cls, values, select=False):
+        obj = super().__new__(cls, (int(value) for value in values))
+        obj.select = bool(select)
+        return obj
 
 
 class FakeBMLayerCollection(list):
@@ -285,7 +304,7 @@ class FakeBMFaceCollection(FakeBMLayerCollection):
                 indices.append(vert)
             else:
                 indices.append(self.verts_collection.index(vert))
-        face = tuple(indices)
+        face = FakeBMFace(indices)
         self.append(face)
         return face
 
@@ -316,18 +335,31 @@ class FakeBMesh:
     def faces(self, value):
         self._faces = FakeBMFaceCollection(
             getattr(self, "_verts", None),
-            [tuple(int(item) for item in face) for face in value])
+            [face if isinstance(face, FakeBMFace) else FakeBMFace(face)
+             for face in value])
 
     def to_mesh(self, mesh):
         mesh.from_pydata([tuple(vert) for vert in self.verts], [],
                          [list(face) for face in self.faces])
         mesh.update()
+        for index, vertex in enumerate(self.verts):
+            if index < len(mesh.vertices):
+                mesh.vertices[index].select = bool(getattr(vertex, "select", False))
+        for index, face in enumerate(self.faces):
+            if index < len(mesh.polygons):
+                mesh.polygons[index].select = bool(getattr(face, "select", False))
+        for index, edge in enumerate(self.edges):
+            if index < len(mesh.edges):
+                mesh.edges[index].select = bool(getattr(edge, "select", False))
 
     def from_mesh(self, mesh):
-        self.verts = [FakeBMVert(tuple(vertex.co)) for vertex in mesh.vertices]
-        self.faces = [tuple(polygon.vertices) for polygon in mesh.polygons]
+        self.verts = [FakeBMVert(tuple(vertex.co), getattr(vertex, "select", False))
+                      for vertex in mesh.vertices]
+        self.faces = [FakeBMFace(polygon.vertices, getattr(polygon, "select", False))
+                      for polygon in mesh.polygons]
         self.edges = FakeBMLayerCollection(
-            [tuple(edge.vertices) for edge in mesh.edges])
+            [FakeBMEdge(edge.vertices, getattr(edge, "select", False))
+             for edge in mesh.edges])
 
     def free(self):
         return None

@@ -1,5 +1,11 @@
 # bkit 变更日志
 
+## 未发布 · 2026-12-16 · 编辑模式下默认作用于当前选区
+
+- `mesh.delete` / `mesh.fill` / `mesh.rip` / `mesh.spin` / `mesh.set_skin_vertex` 省略元素参数时默认使用当前选区（编辑模式；没有选区时保持原回退：fill 用边界边、spin/skin 用全部）。`meshx.separate type=SELECTED` 在 EDIT 模式下读取实时面选区。
+- 编辑模式 `mesh.select` 兼容 tuple 形态的 bmesh 元素（单元测试假身）；`what=selection` 在编辑模式下 mode 回退读 context.mode。
+- 新增真机脚本 `tests/blender_selection_defaults_check.py`（transform/delete/spin/rip/fill/skin/separate 七项选区默认）；单测新增 `EditSelectionDefaultTest` 5 项。
+
 ## 未发布 · 2026-12-16 · 工作流门禁、视图控制与编辑模式看见能力
 
 - 新增 `workflow` 域（9 个动词）：`start` / `measure` / `plan` / `review` / `check` / `finish` / `done` / `state` / `reset`，阶段状态机 measure → plan → model → verify → done。

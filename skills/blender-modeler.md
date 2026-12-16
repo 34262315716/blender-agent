@@ -137,7 +137,7 @@ COL_Project
 ## 编辑模式「看见」与选区（2026-12-16）
 
 - 只读查选区：`bkit_query {target: "object", what: "selection", name: "<物体>"}` → 当前模式 + 选中点/边/面索引与计数。
-- 点线面操作省略元素参数时默认作用于当前选区（无选区回退全部）：先 `mesh.select` 再 `mesh.transform` / `extrude` / `inset` / `bevel` / `triangulate`。
+- 点线面操作省略元素参数时默认作用于当前选区（无选区回退全部）：先 `mesh.select` 再 `mesh.transform` / `extrude` / `inset` / `bevel` / `triangulate` / `spin` / `set_skin_vertex`；编辑模式下 `mesh.delete` / `fill` / `rip` 也默认用选区，`meshx.separate type=SELECTED` 读实时面选区。
 - 视口视角：`ui.view {direction: "front"|"iso"|..., object: "<物体>", distance, perspective: "PERSP"|"ORTHO"}`；`yaw`/`pitch` 可绕轨道角度。
 - 视口快照：`bkit_see {viewport: true}` 不渲染、即时返回 PNG（六种 Blender 模式均可用）；`ui.shading {type: "SOLID"}` 去掉材质/灯光干扰。
 

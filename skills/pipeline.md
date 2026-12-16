@@ -172,7 +172,7 @@ workflow.finish → workflow.done
 ## 编辑模式「看见」与视角（2026-12-16）
 
 - `bkit_query {target: "object", what: "selection", name: "<物体>"}`：只读返回当前模式 + 选中点/边/面索引与统计（OBJECT/EDIT 都可用）。
-- 点线面操作（`mesh.transform` / `extrude` / `inset` / `bevel` / `triangulate`）省略元素参数时默认作用于当前选区；无选区时回退全部。
+- 点线面操作（`mesh.transform` / `extrude` / `inset` / `bevel` / `triangulate` / `spin` / `set_skin_vertex`）省略元素参数时默认作用于当前选区；无选区时回退全部。编辑模式下 `mesh.delete` / `fill` / `rip` 也默认用选区；`meshx.separate type=SELECTED` 读实时面选区。
 - `ui.view {direction: "front"|"iso"|..., object: "<物体>", distance, perspective: "PERSP"|"ORTHO"}`：自由设视口视角；`ui.view {yaw, pitch}` 可绕轨道角度。
 - 视口快照：`bkit_see {viewport: true}`（或 `ui.screenshot`）直接截当前 3D 视口，不渲染、不吃光效；OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式都返回 PNG。
 - `bkit_see` 返回的图片走 MCP 原生 image block，模型可直接看到；`ui.shading {type: "SOLID"}` 可去掉材质/灯光干扰。

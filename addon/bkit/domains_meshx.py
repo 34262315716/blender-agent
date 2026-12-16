@@ -332,6 +332,13 @@ def _separate(obj: Any, props: dict) -> dict:
         # Explicit indices are the deterministic path: Blender deselects
         # nothing by default, so a fresh mesh has every polygon selected.
         groups = [_face_indices(props.get("faces"), len(mesh.polygons))]
+    elif kind == "SELECTED" and getattr(mesh, "is_editmode", False):
+        import bmesh
+        live = bmesh.from_edit_mesh(mesh)
+        live.faces.ensure_lookup_table()
+        selected = [index for index, face in enumerate(live.faces)
+                    if getattr(face, "select", False)]
+        groups = [selected] if selected else []
     else:
         groups = _face_groups(mesh, kind)
     if not groups:

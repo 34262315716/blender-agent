@@ -113,6 +113,42 @@ class SelectionTest(unittest.TestCase):
         self.assertEqual(result["moved"], 8)
 
 
+class EditSelectionDefaultTest(unittest.TestCase):
+    def setUp(self):
+        fake_bpy.reset_scene()
+        call("Box", "object", "create", {"verts": CUBE_VERTS, "faces": CUBE_FACES})
+        bpy.context.view_layer.objects.active = bpy.data.objects.get("Box")
+        bpy.ops.object.mode_set(mode="EDIT")
+
+    def test_selection_query_in_edit_mode(self):
+        call("Box", "mesh", "select", {"verts": [0, 1], "mode": "SET"})
+        result = commands.cmd_query({"target": "object", "what": "selection", "name": "Box"})
+        self.assertIn(result["mode"], ("EDIT", "EDIT_MESH"))
+        self.assertEqual(result["selected"]["verts"], [0, 1])
+
+    def test_delete_defaults_to_selected_verts(self):
+        call("Box", "mesh", "select", {"verts": [0, 1], "mode": "SET"})
+        result = call("Box", "mesh", "delete", {"kind": "VERT"})
+        self.assertEqual(result["deleted"], 2)
+        self.assertEqual(result["after"]["verts"], 6)
+
+    def test_transform_defaults_to_selected_in_edit_mode(self):
+        call("Box", "mesh", "select", {"verts": [0, 1], "mode": "SET"})
+        result = call("Box", "mesh", "transform", {"offset": [0, 0, 1]})
+        self.assertEqual(result["moved"], 2)
+
+    def test_rip_defaults_to_selected_edges(self):
+        call("Box", "mesh", "select", {"edges": [0, 1], "mode": "SET"})
+        result = call("Box", "mesh", "rip", {})
+        self.assertEqual(result["edges"], 2)
+
+    def test_spin_defaults_to_selected_faces(self):
+        call("Box", "mesh", "select", {"faces": [0], "mode": "SET"})
+        result = call("Box", "mesh", "spin", {"angle": 90, "steps": 2, "axis": "Z",
+                                              "center": [0, 0, 0]})
+        self.assertEqual(result["faces"], 1)
+
+
 class WorkflowTest(unittest.TestCase):
     def setUp(self):
         fake_bpy.reset_scene()

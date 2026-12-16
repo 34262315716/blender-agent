@@ -140,6 +140,13 @@ def _bmesh(obj: Any):
         yield mesh
 
 
+def _selected_bm(bm: Any, kind: str) -> list[int]:
+    """Indices of selected elements in a live BMesh (verts / edges / faces)."""
+    items = getattr(bm, kind, [])
+    return [index for index, item in enumerate(items)
+            if getattr(item, "select", False)]
+
+
 def _edge_verts(bmesh_mesh: Any, edge: Any) -> tuple[int, int]:
     verts = getattr(edge, "verts", None)
     if verts is None:  # fake bmesh keeps plain (a, b) tuples
@@ -227,10 +234,17 @@ def _select(obj: Any, props: dict) -> dict:
         edges = _indices(props.get("edges"), len(bm.edges), "edges", allow_empty=True)
         faces = _indices(props.get("faces"), len(bm.faces), "faces", allow_empty=True)
         vmap = {vertex: index for index, vertex in enumerate(bm.verts)}
+
+        def _vertex_indices(element):
+            verts_attr = getattr(element, "verts", None)
+            if verts_attr is None:
+                return [int(index) for index in element]
+            return [vmap[vertex] for vertex in verts_attr]
+
         verts, edges, faces = _box_indices(
             props, [vertex.co for vertex in bm.verts],
-            [[vmap[vertex] for vertex in edge.verts] for edge in bm.edges],
-            [[vmap[vertex] for vertex in face.verts] for face in bm.faces],
+            [_vertex_indices(edge) for edge in bm.edges],
+            [_vertex_indices(face) for face in bm.faces],
             verts, edges, faces)
         collections = (("verts", list(bm.verts), verts),
                        ("edges", list(bm.edges), edges),
@@ -289,7 +303,14 @@ def _delete(obj: Any, props: dict) -> dict:
     before = _counts(mesh)
     with _bmesh(obj) as bm:
         collection = {"VERT": bm.verts, "EDGE": bm.edges, "FACE": bm.faces}[kind]
-        indices = _indices(props.get("indices"), len(collection), "indices")
+        raw = props.get("indices")
+        if raw is None and getattr(mesh, "is_editmode", False):
+            raw = _selected_bm(bm, {"VERT": "verts", "EDGE": "edges", "FACE": "faces"}[kind])
+            if not raw:
+                raise CommandError(
+                    "E_BAD_ARGS",
+                    f"delete needs indices=[...] or selected {kind.lower()}s in edit mode")
+        indices = _indices(raw, len(collection), "indices")
         geom = [collection[index] for index in indices]
         bmesh.ops.delete(bm, geom=geom, context=bm_context)
     return {"object": _mesh_name(obj), "kind": kind, "context": context,
@@ -352,6 +373,8 @@ def _fill(obj: Any, props: dict) -> dict:
         if edges:
             geom = [bm.edges[index] for index in
                     _indices(edges, len(bm.edges), "edges")]
+        elif getattr(mesh, "is_editmode", False) and _selected_bm(bm, "edges"):
+            geom = [bm.edges[index] for index in _selected_bm(bm, "edges")]
         else:
             geom = [edge for edge in bm.edges
                     if getattr(edge, "is_boundary", False)]
@@ -1336,6 +1359,8 @@ def selection_query(obj: Any) -> dict:
     """Read-only: current mode plus selected element indices and counts."""
     mesh = _mesh(obj)
     mode = str(getattr(obj, "mode", "OBJECT"))
+    if mode == "OBJECT" and getattr(mesh, "is_editmode", False):
+        mode = str(getattr(bpy.context, "mode", "EDIT_MESH")) or "EDIT_MESH"
     if getattr(mesh, "is_editmode", False):
         bm = bmesh.from_edit_mesh(mesh)
         bm.verts.ensure_lookup_table()
@@ -1402,7 +1427,9 @@ def _set_skin_vertex(obj: Any, props: dict) -> dict:
     total = _counts(mesh)["verts"]
     picked = props.get("verts")
     if picked is None:
-        indices = list(range(total))
+        indices = selected_indices(obj, "verts")
+        if not indices:
+            indices = list(range(total))
     else:
         indices = _indices(picked, total, "verts", allow_empty=False)
     if not indices:
@@ -1430,8 +1457,15 @@ def _rip(obj: Any, props: dict) -> dict:
     with _bmesh(obj) as bm:
         edge_value = props.get("edges")
         vert_value = props.get("verts")
+        if (edge_value is None and vert_value is None
+                and getattr(mesh, "is_editmode", False)):
+            edge_value = _selected_bm(bm, "edges") or None
+            if edge_value is None:
+                vert_value = _selected_bm(bm, "verts") or None
         if edge_value is None and vert_value is None:
-            raise CommandError("E_BAD_ARGS", "rip needs edges or verts (a rip selection)")
+            raise CommandError(
+                "E_BAD_ARGS",
+                "rip needs edges or verts (a rip selection), or selected edges in edit mode")
         picked: set[int] = set()
         if edge_value is not None:
             picked.update(_indices(edge_value, len(bm.edges), "edges", allow_empty=True))
@@ -1561,10 +1595,14 @@ def _spin(obj: Any, props: dict) -> dict:
             "E_BAD_ARGS", "spin needs at least one face; the mesh has no faces")
     picked = props.get("faces")
     if picked is None:
-        indices = list(range(before["faces"]))
+        indices = None
     else:
         indices = _indices(picked, before["faces"], "faces")
     with _bmesh(obj) as bm:
+        if indices is None:
+            indices = _selected_bm(bm, "faces") if getattr(mesh, "is_editmode", False) else []
+            if not indices:
+                indices = list(range(len(bm.faces)))
         geom = [bm.faces[index] for index in indices]
         bmesh.ops.spin(bm, geom=geom, cent=center, axis=axis,
                        angle=math.radians(angle), steps=steps,
