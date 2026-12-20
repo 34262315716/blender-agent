@@ -17,6 +17,7 @@ from typing import Any, Iterator
 
 HEADER = struct.Struct("!I")
 MAX_FRAME = 8 * 1024 * 1024
+VERSION = "0.3.0"
 DEFAULT_PORT = 9878
 
 

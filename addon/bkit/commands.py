@@ -13,9 +13,7 @@ import bpy
 from bkit import domains, domains_mesh_editing, mesh_util, plan, session, txn
 from bkit.assembly import Assembly
 from bkit.executor import Executor
-from bkit.protocol import MAX_FRAME, CommandError
-
-VERSION = "0.2.0"
+from bkit.protocol import MAX_FRAME, VERSION, CommandError
 _INSTANCE_ID = uuid4().hex
 
 

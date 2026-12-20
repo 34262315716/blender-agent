@@ -12,7 +12,7 @@
 
 Agent 可以用 `bkit_catalog {"search":"渲染分辨率"}` 按目标找操作。`bkit_focus {"mode":"assembly"}` 适用于多零件装配，`precision` 保留逐件焦点门禁。事务默认只做静态预检，不保证 Blender 算子一定成功。MCP 回执保留兼容的文本内容，同时在 `structuredContent` 分开提供 `request`、`job`、`acceptance` 和可用时的 `next_call`。
 
-> 2026-12-16 · **bkit 0.2.0 / 42 个域 / 798 个单元测试 / 43 个真机脚本 / 14 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/history/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/tools/07-tools.md)。
+> 2026-12-20 · **bkit 0.3.0 / 42 个域 / 805 个单元测试 / 45 个真机脚本 / 14 个 MCP 工具**。升级注意事项见 [变更日志](CHANGELOG.md)；调用方式见 [工具说明](docs/tools/07-tools.md)。
 
 ## 为什么重造
 

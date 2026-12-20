@@ -5,7 +5,7 @@ from __future__ import annotations
 bl_info = {
     "name": "bkit Bridge",
     "author": "bkit",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (5, 0, 0),
     "location": "View3D > Sidebar > bkit",
     "description": "Loopback JSON command bridge with visible connection status",

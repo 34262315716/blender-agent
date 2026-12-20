@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bkit_client import (
     Client,
     DEFAULT_PORT,
+    VERSION,
     ProtocolError,
     list_instances,
     ping_result,
@@ -366,7 +367,7 @@ def handle(request: dict) -> None:
             "result": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "bkit", "version": "0.2.0"},
+                "serverInfo": {"name": "bkit", "version": VERSION},
             },
         })
         return

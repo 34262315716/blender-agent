@@ -8,6 +8,7 @@ import bpy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "addon"))
 import bkit
+from bkit import commands
 
 
 class Layout:
@@ -32,7 +33,7 @@ class Layout:
 
 
 assert bpy.app.background and bpy.app.version[:2] == (5, 3)
-assert bkit.bl_info["version"] == (0, 2, 0)
+assert ".".join(map(str, bkit.bl_info["version"])) == commands.cmd_ping({})["version"]
 bkit.register()
 assert bkit._server is not None and bkit._server.running
 assert hasattr(bpy.types, "VIEW3D_PT_bkit_bridge")

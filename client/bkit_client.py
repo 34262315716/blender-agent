@@ -37,6 +37,7 @@ _instances = _load("bkit_instances_client", "instances.py")
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = _protocol.DEFAULT_PORT
+VERSION = _protocol.VERSION
 PROBE_TIMEOUT = 0.6
 
 
