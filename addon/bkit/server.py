@@ -17,9 +17,8 @@ from concurrent.futures import CancelledError
 from concurrent.futures import TimeoutError as FutureTimeout
 
 from bkit.executor import Executor
-from bkit.protocol import CommandError, ProtocolError, error, ok, recv, send
+from bkit.protocol import DEFAULT_PORT, CommandError, ProtocolError, error, ok, recv, send
 
-DEFAULT_PORT = 9878
 DEFAULT_EXEC_TIMEOUT = 30.0
 RESULT_RETENTION = 600.0
 RESULT_CAPACITY = 256
@@ -145,10 +144,13 @@ class Server:
             return error(request_id, "E_AUTH", "bad or missing token")
         cmd = request.get("cmd")
         args = request.get("args", {})
+        guard = request.get("guard")
         if not isinstance(cmd, str) or not cmd:
             return error(request_id, "E_BAD_REQUEST", "cmd must be a non-empty string")
         if not isinstance(args, dict):
             return error(request_id, "E_BAD_REQUEST", "args must be an object")
+        if guard is not None and not isinstance(guard, dict):
+            return error(request_id, "E_BAD_REQUEST", "guard must be an object")
         self.request_count += 1
         self.last_request_at = time.time()
         if cmd == "sys.result":
@@ -161,7 +163,7 @@ class Server:
         if track:
             try:
                 fingerprint = hashlib.sha256(
-                    json.dumps([cmd, args], sort_keys=True).encode()).digest()
+                    json.dumps([cmd, args, guard], sort_keys=True).encode()).digest()
             except (TypeError, ValueError):
                 return error(request_id, "E_BAD_ARGS", "command arguments must be JSON serializable")
         with self._submit_lock:
@@ -179,7 +181,7 @@ class Server:
             if cached_response is None:
                 if track and len(self._pending) >= RESULT_CAPACITY:
                     return error(request_id, "E_LIMIT", "too many unfinished requests")
-                future = self.executor.submit(cmd, args)
+                future = self.executor.submit(cmd, args, guard)
                 if track:
                     self._pending[request_id] = (fingerprint, future)
         if cached_response is not None:
@@ -216,7 +218,9 @@ class Server:
         except CancelledError:
             return error(request_id, "E_CANCELLED", "server stopped before execution")
         except CommandError as exc:
-            return error(request_id, exc.code, exc.message)
+            response = error(request_id, exc.code, exc.message)
+            response["error"].update(exc.details)
+            return response
         except KeyError:
             return error(request_id, "E_UNKNOWN_CMD", f"unknown command: {cmd}")
         except BaseException as exc:  # noqa: BLE001 - reported to the caller

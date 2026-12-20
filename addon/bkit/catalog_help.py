@@ -321,12 +321,14 @@ _HELP = {
     "workflow.plan.parts": "Frozen part list: [{name, approach?, acceptance?}].",
     "workflow.plan.review_every": "Edits allowed between forced reference reviews.",
     "workflow.plan.reference": "Reference image path or label.",
-    "workflow.review.gaps": "Non-empty list of gaps found against the reference.",
+    "workflow.review.gaps": "List of gaps against the reference; [] means none found.",
     "workflow.review.reference": "Reference crop path or label used for this review.",
     "workflow.review.render": "Render or viewport snapshot path compared in this review.",
     "workflow.check.object": "Part object to check (defaults to the focused object).",
-    "workflow.check.passed": "True when the part passes its acceptance checks.",
-    "workflow.check.evidence": "Verification evidence (dimensions, quality, renders).",
+    "workflow.check.passed": "Optional false to record a failed review. True alone cannot pass.",
+    "workflow.check.checks": "Non-empty bkit_verify criteria for the checked object; target defaults to that object.",
+    "workflow.check.tolerance": "Default numeric tolerance passed to bkit_verify.",
+    "workflow.check.evidence": "Optional notes; not a substitute for verification criteria.",
     "preferences.addon_enable.module": "Add-on module name, e.g. bkit.",
     "preferences.addon_enable.save": "Save user preferences after enabling.",
     "preferences.addon_disable.module": "Add-on module name.",
@@ -562,7 +564,7 @@ _REQUIRED = {
     "ui.shading": "type", "ui.workspace": "name", "ui.screenshot": "path",
     "ui.jump_to_object": "object", "ui.area_type": "type", "preferences.get": "path",
     "workflow.measure": "data", "workflow.plan": "parts", "workflow.review": "gaps",
-    "workflow.check": "passed",
+    "render.still": "path", "render.animation": "path",
     "preferences.set": "path value", "preferences.addon_enable": "module",
     "preferences.addon_disable": "module", "texture.create": "type",
     "geometry_nodes.add_interface": "name", "geometry_nodes.add_node": "type",
@@ -897,7 +899,7 @@ _EXAMPLES = {
     "workflow.plan": ("", dict(parts=[{"name": "Door", "approach": "box + bevel"}],
                                review_every=5)),
     "workflow.review": ("", dict(gaps=["door too wide"])),
-    "workflow.check": ("", dict(passed=True, evidence={"dimensions": [1, 2, 0.1]})),
+    "workflow.check": ("", dict(object="Door", checks=[{"kind": "dimension", "expected": [1, 2, 0.1]}])),
     "workflow.finish": ("", {}),
     "workflow.done": ("", {}),
     "workflow.state": ("", {}),
@@ -905,9 +907,48 @@ _EXAMPLES = {
 }
 
 
+def required_fields(domain, verb):
+    return _REQUIRED.get(f"{domain}.{verb}", "").split()
+
+
+TASKS = {
+    "render.set": ("render resolution size samples output", "渲染 分辨率 尺寸 采样 出图", "Preferred for render settings. Use scene.set for color management or viewport colors."),
+    "vse.set_render": ("video sequencer output fps", "剪辑 视频 帧率", "Use for VSE-specific output settings."),
+    "object.create": ("create cube box primitive blockout", "建模 创建 方块 立方体 白模", "Create a named object with a basic shape or custom mesh."),
+    "transform.set": ("move place position rotate object assembly", "落位 移动 摆放 旋转 装配", "Place an existing object. Use mesh.transform for selected mesh elements."),
+    "modifier.add": ("bevel boolean array non destructive", "倒角 布尔 阵列 修改器", "Use a modifier for edits that should remain adjustable."),
+    "mesh.bevel": ("bevel selected edges topology", "倒角 边 拓扑", "Use for selected edges when the mesh itself must change."),
+    "render.still": ("final image still render file", "出图 渲染 交付", "Start a render job. For an interactive preview, use bkit_see."),
+}
+
+
+def search(query, domains, limit):
+    words = query.casefold().split()
+    ranked = []
+    for domain, data in domains.items():
+        for verb in data["verbs"]:
+            key = f"{domain}.{verb}"
+            tags, local_tags, guidance = TASKS.get(key, ("", "", ""))
+            props = ' '.join(data["verbs"][verb]).replace('_', ' ')
+            score = sum(5 * (word in key) + 7 * (word in tags or word in local_tags)
+                        + 2 * (word in props) + (word in data["label"].casefold())
+                        for word in words)
+            if not score and local_tags:
+                score = sum(7 for tag in local_tags.split() if tag in query)
+            if score:
+                ranked.append((-score, key, domain, verb, guidance))
+    matches = []
+    for _, key, domain, verb, guidance in sorted(ranked)[:limit]:
+        detail = describe(domain, verb, domains[domain])
+        matches.append({"operation": key, "guidance": guidance or detail["label"],
+                        "example": detail.get("example"),
+                        "details": {"domain": domain, "verb": verb}})
+    return matches
+
+
 def describe(domain, verb, data):
     key = f"{domain}.{verb}"
-    required = _REQUIRED.get(key, "").split()
+    required = required_fields(domain, verb)
     params = {}
     for field, kind in data["verbs"][verb].items():
         info = {"type": kind}
@@ -922,6 +963,7 @@ def describe(domain, verb, data):
             info["required"] = True
         params[field] = info
     result = {"label": data["label"], "target_kind": data.get("target_kind", "object"),
+              "target_required": verb not in data.get("no_target_verbs", ()),
               "parameters": params}
     if key in _EXAMPLES:
         target, props = _EXAMPLES[key]

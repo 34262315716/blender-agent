@@ -58,7 +58,7 @@ edit("WfCube", "transform", "set", {"location": [2, 0, 0]})
 rejects("E_GATE", lambda: edit("WfCube", "transform", "set", {"location": [3, 0, 0]}))
 edit("WfCube", "workflow", "review", {"gaps": ["too wide"]})
 edit("WfCube", "transform", "set", {"location": [3, 0, 0]})
-edit("WfCube", "workflow", "check", {"passed": True, "evidence": {"dimensions": [2, 2, 2]}})
+assert edit("WfCube", "workflow", "check", {"checks": [{"kind": "exists"}]})["passed"]
 commands.cmd_focus({"finish": True})
 edit("WfCube", "workflow", "finish", {})
 edit("WfCube", "workflow", "done", {})

@@ -1774,10 +1774,14 @@ def _file_apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"quit_scheduled": scheduled, "dirty": dirty,
                 "note": "Blender quits right after this response"}
     if verb == "save":
-        path = str(props.get("path") or bpy.data.filepath or "")
+        path = bpy.data.filepath
         if not path:
             raise CommandError("E_BAD_ARGS", "this .blend has no path yet; use file.save_as")
         path = plan.absolute_path(path, "path")
+        if "path" in props:
+            requested = plan.absolute_path(props["path"], "path")
+            if os.path.normcase(os.path.realpath(requested)) != os.path.normcase(os.path.realpath(path)):
+                raise CommandError("E_CONFLICT", "file.save only writes the active file; use file.save_as for another path")
         _check_directory(path)
         before = bpy.data.filepath
         existed = os.path.exists(path)
@@ -3260,8 +3264,20 @@ def _modifier_precheck(target: str, verb: str, props: dict) -> None:
         raise CommandError("E_BAD_ARGS", "modifier add needs a type")
     if kind not in MODIFIER_TYPES:
         raise CommandError("E_BAD_ARGS", f"unsupported modifier type {kind!r}; see bkit_catalog")
-    plan.modifier_props(kind, {key: value for key, value in props.items()
-                               if key not in ("type", "name")})
+    settings, _ = plan.modifier_props(kind, {key: value for key, value in props.items()
+                                             if key not in ("type", "name")})
+    enum = bpy.types.Modifier.bl_rna.properties["type"].enum_items if hasattr(bpy.types, "Modifier") else None
+    item = enum.get(kind) if enum is not None else None
+    if item is None:
+        return
+    label = item.name.replace(" ", "").replace("-", "") + "Modifier"
+    modifier_class = getattr(bpy.types, label, None)
+    if modifier_class is None:
+        return
+    fields = modifier_class.bl_rna.properties
+    for key in settings:
+        if key not in fields or fields[key].is_readonly:
+            raise CommandError("E_BAD_ARGS", f"{kind} has no writable property {key!r}", property=key)
 
 
 def _material_precheck(target: str, verb: str, props: dict) -> None:
@@ -4073,6 +4089,11 @@ def validate(target: str, domain: str, verb: str, props: dict,
         raise CommandError("E_BAD_ARGS", "target must be one name")
     if not isinstance(props, dict):
         raise CommandError("E_BAD_ARGS", "props must be an object")
+    from bkit.catalog_help import required_fields
+    missing = [key for key in required_fields(domain, verb) if key not in props]
+    if missing:
+        code = "E_NOT_FOUND" if (domain, verb) == ("object", "empty_image") else "E_BAD_ARGS"
+        raise CommandError(code, f"missing props for {domain}.{verb}: {', '.join(missing)}", fields=missing)
     unknown = [key for key in props if key not in schema and "*" not in schema]
     if unknown:
         raise CommandError("E_BAD_ARGS", f"unknown props for {domain}.{verb}: {sorted(unknown)}")

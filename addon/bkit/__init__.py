@@ -17,7 +17,7 @@ import os
 import bpy
 
 from bkit.executor import Executor
-from bkit.server import Server
+from bkit.server import DEFAULT_PORT, Server
 
 _executor = Executor()
 _server: Server | None = None
@@ -70,7 +70,7 @@ def start_server() -> None:
 
     commands.register(_executor)
     entry = bpy.context.preferences.addons.get(__package__)
-    port = 9878
+    port = DEFAULT_PORT
     token = ""
     if entry is not None:
         options = entry.preferences
@@ -78,6 +78,7 @@ def start_server() -> None:
         token = str(getattr(options, "token", "") or "")
     if launch_port is not None:
         port = int(launch_port)
+    token = os.environ.get("BKIT_TOKEN", token)
     _server = Server(_executor, port=port, token=token)
     _server.start()
     try:
@@ -111,6 +112,9 @@ def stop_server() -> None:
         _server = None
     if bpy.app.timers.is_registered(_pump):
         bpy.app.timers.unregister(_pump)
+    from bkit import render_jobs
+
+    render_jobs.stop()
     from bkit import instances
 
     try:

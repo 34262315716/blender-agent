@@ -6,7 +6,7 @@
 
 - 最多 32 步（`MAX_STEPS=32`）；默认 dry-run 预检，`dry_run=false` 才执行。
 - 首错即停，错误消息点名 `steps[k]`；成功后可一次撤销。
-- 不允许进事务的域/动词：`file`、`io`、`preferences`、`ui`、`render`、`bake`/`bake_clear`、`text.run`、`compositing.preview`——需单独 `bkit_edit`。
+- 不允许进事务的域/动词：`file`、`io`、`preferences`、`ui`、`render`、`operator`、`workflow`、`bake`/`bake_clear`、`text.run`、`compositing.preview`、`texture.unpack`。这些操作需单独 `bkit_edit`。
 - 事务执行前保留场景状态，运行失败时尝试恢复；恢复失败返回 `E_ROLLBACK`。
 - 需要对象模式、全局撤销和至少两步撤销历史容量。
 
@@ -29,7 +29,7 @@
 
 - `bkit_exec` 默认关闭（`allow_exec=False`），需在偏好里开启。
 - `operator.call` 黑名单：`wm.quit_blender`、`wm.window_close`、`wm.recover_last_session`、`wm.read_factory_settings`、`wm.read_homefile`。
-- `file.save_as` 覆盖已存在文件需 `overwrite=true`。
+- `file.save` 只能回写当前文件；`file.save_as` 覆盖已存在文件需 `overwrite=true`。
 - `file.new` / `file.quit` 丢弃未保存内容需 `discard_unsaved=true`；先 `file.save` / `file.save_as` 再关闭。
 - `file.quit` 在回执发出后 0.15 s 关闭 Blender。
 - 默认只绑 `127.0.0.1`；可选 token。

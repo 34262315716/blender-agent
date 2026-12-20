@@ -3,7 +3,7 @@
 The workflow is opt-in: the gates stay inactive until `workflow.start` is
 called. While active, edits are only allowed in the model phase, a review is
 required every `review_every` edits, and the current focus object must pass
-`workflow.check passed=true` before its focus can be released.
+`workflow.check` using actual verification criteria before releasing focus.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ VERBS = {
     "measure": {"data": Any_},
     "plan": {"parts": Any_, "review_every": Int, "reference": Str},
     "review": {"gaps": Any_, "reference": Str, "render": Str},
-    "check": {"object": Str, "passed": Bool, "evidence": Any_},
+    "check": {"object": Str, "passed": Bool, "checks": Any_, "tolerance": Float, "evidence": Any_},
     "finish": {},
     "done": {},
     "state": {},
@@ -68,6 +68,11 @@ def _apply(target: str, obj: Any, verb: str, props: dict) -> dict:
         return {"reset": True,
                 "previous_phase": previous.get("phase") if previous else None}
     if verb == "start":
+        if session.focus_mode() != "precision":
+            raise CommandError(
+                "E_GATE", "workflow.start requires precision mode",
+                reason="precision_required",
+                next_call={"tool": "bkit_focus", "arguments": {"mode": "precision"}})
         if state and state.get("active") and not props.get("reset"):
             raise CommandError("E_CONFLICT",
                                "workflow already active; pass reset=true to restart")
@@ -109,10 +114,10 @@ def _apply(target: str, obj: Any, verb: str, props: dict) -> dict:
     if verb == "review":
         _require_phase(state, "model")
         gaps = props.get("gaps")
-        if (not isinstance(gaps, list) or not gaps
+        if (not isinstance(gaps, list)
                 or not all(isinstance(item, str) and item.strip() for item in gaps)):
             raise CommandError("E_BAD_ARGS",
-                               "review.gaps must be a non-empty list of strings")
+                               "review.gaps must be a list of strings; use [] if no gap was found")
         entry = {"gaps": gaps,
                  "reference": props.get("reference", state.get("reference")),
                  "render": props.get("render"),
@@ -123,8 +128,6 @@ def _apply(target: str, obj: Any, verb: str, props: dict) -> dict:
                 "reviews": len(state["reviews"])}
     if verb == "check":
         _require_phase(state, "model")
-        if "passed" not in props or not isinstance(props["passed"], bool):
-            raise CommandError("E_BAD_ARGS", "check.passed must be a boolean")
         focus = session.focus_get()
         name = props.get("object") or focus
         if not name:
@@ -133,19 +136,37 @@ def _apply(target: str, obj: Any, verb: str, props: dict) -> dict:
             raise CommandError(
                 "E_CONFLICT",
                 f"check.object {name!r} is not the focused object {focus!r}")
-        entry = {"object": name, "passed": props["passed"],
+        verification = None
+        checks = props.get("checks")
+        if checks is not None:
+            if (not isinstance(checks, list) or not checks or any(
+                    not isinstance(item, dict) or item.get("target", name) != name or item.get("kind") == "count"
+                    for item in checks)):
+                raise CommandError("E_BAD_ARGS", "provide one or more bkit_verify checks for this object")
+            from bkit.commands import cmd_verify
+            import bpy
+
+            view_layer = bpy.context.view_layer
+            if hasattr(view_layer, "update"):
+                view_layer.update()
+            verification = cmd_verify({"checks": [{**item, "target": name} for item in checks],
+                                       "tolerance": props.get("tolerance", 0.001)})
+        elif props.get("passed") is not False:
+            raise CommandError("E_BAD_ARGS", "check requires checks in bkit_verify format; passed=true is not evidence")
+        passed = verification is not None and verification["passed"] and props.get("passed") is not False
+        entry = {"object": name, "passed": passed,
                  "evidence": props.get("evidence")}
         state.setdefault("checks", []).append(entry)
-        if props["passed"]:
-            state["checked_object"] = name
-        return {"checked": name, "passed": props["passed"]}
+        if passed or state.get("checked_object") == name:
+            state["checked_object"] = name if passed else None
+        return {"checked": name, "passed": passed, "acceptance": verification}
     if verb == "finish":
         _require_phase(state, "model")
         focus = session.focus_get()
         if focus is not None and state.get("checked_object") != focus:
             raise CommandError(
                 "E_GATE",
-                f"current part {focus!r} is not checked; call workflow.check passed=true first")
+                               f"current part {focus!r} is not checked; call workflow.check with checks first")
         state["phase"] = "verify"
         return {"phase": "verify"}
     if verb == "done":

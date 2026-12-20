@@ -13,6 +13,15 @@ MAX_STEPS = 32
 LAST_ERROR = ""
 
 
+def require_transaction_step(domain, verb):
+    if (domain in {"file", "io", "preferences", "ui", "render", "operator", "workflow"}
+            or verb in {"bake", "bake_clear"}
+            or (domain, verb) in {
+                ("text", "run"), ("compositing", "preview"), ("texture", "unpack"),
+            }):
+        raise CommandError("E_FORBIDDEN", f"{domain}.{verb} requires a separate bkit_edit")
+
+
 def preflight(steps):
     pending = set()
     removed = set()
@@ -32,10 +41,7 @@ def preflight(steps):
         if not all(isinstance(value, str) for value in (domain, verb, target)):
             raise CommandError("E_BAD_ARGS", f"step {index}: domain, verb and target must be strings")
         try:
-            if (domain in {"file", "io", "preferences", "ui", "render"}
-                    or verb in {"bake", "bake_clear"}
-                    or (domain, verb) in {("text", "run"), ("compositing", "preview")}):
-                raise CommandError("E_FORBIDDEN", f"{domain}.{verb} requires a separate bkit_edit")
+            require_transaction_step(domain, verb)
             key = (plan.REF_OBJECT, target)
             _, props = domains.validate(target, domain, verb, step.get("props", {}),
                                         allow_missing=key in pending)
@@ -60,7 +66,7 @@ def preflight(steps):
                 ref = plan.REF_COLLECTION if domain == "collection" else plan.REF_TEXTURE
                 pending.add((ref, target))
         except CommandError as exc:
-            raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
+            raise CommandError(exc.code, f"step {index}: {exc.message}", **(exc.details | {"step": index})) from exc
     return creates
 
 
@@ -77,6 +83,7 @@ def apply(steps):
             or settings.undo_steps < 2 or not bpy.ops.ed.undo_push.poll()):
         raise CommandError("E_CONFLICT", "transaction needs Object Mode and global undo with at least two steps")
     payload = json.dumps(steps)
+    session_state = session.snapshot_edit_state()
     LAST_ERROR = ""
     _push("Before bkit transaction")
     try:
@@ -95,6 +102,7 @@ def apply(steps):
     except Exception as exc:
         session.mark_edited()
         raise CommandError("E_ROLLBACK", f"{failure}; check scene before retrying: {exc}") from exc
+    session.restore_edit_state(session_state)
     raise CommandError("E_TXN", f"{failure}; rolled back")
 
 
@@ -123,6 +131,7 @@ class BKIT_OT_txn_apply(bpy.types.Operator):
                 LAST_ERROR = f"step {index}: must be an object"
                 return {"CANCELLED"}
             try:
+                require_transaction_step(step.get("domain", ""), step.get("verb", ""))
                 domains.edit(step.get("target", ""), step.get("domain", ""),
                              step.get("verb", ""), step.get("props") or {})
             except CommandError as exc:

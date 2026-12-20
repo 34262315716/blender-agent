@@ -1,6 +1,7 @@
 """Exercise the stdio dispatcher on isolated loopback bridges."""
 
 import json
+import os
 import socketserver
 import sys
 import threading
@@ -21,18 +22,23 @@ class Bridge(socketserver.BaseRequestHandler):
                 request = client.recv(self.request)
             except ConnectionError:
                 return
+            if self.server.token and request.get("token") != self.server.token:
+                client.send(self.request, {"id": request["id"], "ok": False, "error": {"code": "E_AUTH"}})
+                continue
             if request["cmd"] == "sys.ping":
                 result = self.server.pong
             else:
                 self.server.calls.append(request)
-                result = {}
+                result = {"response": {"ok": True}} if request["cmd"] == "sys.result" else {}
             client.send(self.request, {"id": request["id"], "ok": True, "result": result})
 
 
 class RoutingTest(unittest.TestCase):
     def bridge(self, pid, path):
         server = socketserver.TCPServer(("127.0.0.1", 0), Bridge)
-        server.pong = {"pid": pid, "file": path, "pong": True}
+        server.pong = {"pid": pid, "file": path, "pong": True,
+                       "identity": {"pid": pid, "file": path, "epoch": 0, "instance": str(pid)}}
+        server.token = ""
         server.calls = []
         server.port = server.server_address[1]
         server.entry = {"port": server.port, "pid": pid, "started": 1, "blend": path}
@@ -104,6 +110,36 @@ class RoutingTest(unittest.TestCase):
         with patch.object(mcp, "list_instances", return_value=rows):
             self.assertTrue(self.tool("bkit_edit")["isError"])
         self.assertEqual(self.other.calls, [])
+
+    def test_unresponsive_registration_does_not_redirect_write(self):
+        other = self.bridge(13, "second.blend")
+        other.pong = {}
+        self.rows.append(other.entry)
+        self.assertTrue(self.tool("bkit_edit")["isError"])
+        self.assertEqual(self.other.calls, [])
+        self.assertFalse(self.tool("bkit_use", target="12")["isError"])
+        self.assertFalse(self.tool("bkit_edit")["isError"])
+        self.assertEqual(self.other.calls[0]["guard"], self.other.pong["identity"])
+
+    def test_single_instance_pins_on_first_write(self):
+        self.assertFalse(self.tool("bkit_edit")["isError"])
+        newer = self.bridge(15, "newer.blend")
+        self.rows.insert(0, newer.entry)
+        self.assertFalse(self.tool("bkit_edit")["isError"])
+        self.assertEqual(len(self.other.calls), 2)
+        self.assertEqual(newer.calls, [])
+        self.other.pong["identity"]["epoch"] += 1
+        self.assertTrue(self.tool("bkit_edit")["isError"])
+
+    def test_token_used_for_discovery_forwarding_and_result_lookup(self):
+        self.other.token = "test-token"
+        with patch.dict(os.environ, BKIT_TOKEN=self.other.token):
+            self.assertFalse(self.tool("bkit_use", target="12")["isError"])
+            self.assertFalse(self.tool("bkit_edit")["isError"])
+            self.assertEqual(self.other.calls[0]["token"], self.other.token)
+            with patch.object(mcp, "_RESULT_TARGETS", {"job": {"port": self.other.port, "pid": 12}}):
+                self.assertFalse(self.tool("bkit_result", request_id="job")["isError"])
+            self.assertEqual(self.other.calls[1]["token"], self.other.token)
 
     def test_query_schema_and_forwarding(self):
         schema = next(t["inputSchema"] for t in mcp.TOOLS if t["name"] == "bkit_query")

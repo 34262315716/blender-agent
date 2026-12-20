@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+from uuid import uuid4
 from typing import Any
 
 import bpy
@@ -14,6 +16,7 @@ from bkit.executor import Executor
 from bkit.protocol import MAX_FRAME, CommandError
 
 VERSION = "0.2.0"
+_INSTANCE_ID = uuid4().hex
 
 
 def _object(name: str) -> Any:
@@ -23,19 +26,23 @@ def _object(name: str) -> Any:
     return obj
 
 
-def cmd_ping(args: dict) -> dict:
-    import os
-
+def _document_identity() -> dict:
     try:
         blend = bpy.data.filepath
     except Exception:  # noqa: BLE001 - startup teardown
         blend = ""
+    return {"instance": _INSTANCE_ID, "epoch": session.file_epoch(), "pid": os.getpid(), "file": blend}
+
+
+def cmd_ping(args: dict) -> dict:
+    identity = _document_identity()
     return {
         "pong": True,
         "version": VERSION,
         "blender": bpy.app.version_string,
-        "pid": os.getpid(),
-        "file": blend,
+        "pid": identity["pid"],
+        "file": identity["file"],
+        "identity": identity,
     }
 
 
@@ -113,6 +120,13 @@ def cmd_object_set(args: dict) -> dict:
 
 
 def cmd_catalog(args: dict) -> dict:
+    if "search" in args:
+        from bkit.catalog_help import search
+        query, limit = args["search"], args.get("limit", 5)
+        if (not isinstance(query, str) or not query.strip() or len(query) > 200
+                or type(limit) is not int or not 1 <= limit <= 10 or args.keys() - {"search", "limit"}):
+            raise CommandError("E_BAD_ARGS", "pass only search (1..200 chars) and optional limit (1..10)")
+        return {"search": query, "matches": search(query, domains.DOMAINS, limit)}
     return domains.catalog(str(args.get("domain", "")), str(args.get("verb", "")))
 
 
@@ -271,16 +285,22 @@ NON_OBJECT_VERBS = {
 def _focus_gate(target: str, domain: str, verb: str) -> None:
     """While an object is in focus, edits must stay on that object."""
     focus = session.focus_get()
-    if focus is None or not target or target == focus:
+    if session.focus_mode() == "assembly" or focus is None or not target or target == focus:
         return
     if domain not in FOCUS_DOMAINS or verb in ("list", "get", "status"):
         return
     if (domain, verb) in NON_OBJECT_VERBS:
         return
+    state = session.workflow_get() or {}
+    needs_check = state.get("phase") == "model" and state.get("checked_object") != focus
+    next_call = ({"tool": "bkit_catalog", "arguments": {"domain": "workflow", "verb": "check"}}
+                 if needs_check else {"tool": "bkit_focus", "arguments": {"finish": True}})
     raise CommandError(
         "E_CONFLICT",
         f"current focus is {focus!r}; finish it with bkit_focus finish=true "
-        f"before editing {target!r} ({domain}.{verb})")
+        f"before editing {target!r} ({domain}.{verb})",
+        reason="focus_locked", focus=focus,
+        next_call=next_call)
 
 
 EDIT_EXEMPT_VERBS = ("list", "get", "status", "export", "preview", "still",
@@ -294,7 +314,7 @@ def _is_edit_call(domain: str, verb: str) -> bool:
     return verb not in EDIT_EXEMPT_VERBS
 
 
-def _workflow_gate(domain: str, verb: str) -> None:
+def _workflow_gate(domain: str, verb: str, pending_edits: int = 0) -> None:
     state = session.workflow_get()
     if not state or not state.get("active"):
         return
@@ -302,16 +322,21 @@ def _workflow_gate(domain: str, verb: str) -> None:
         return
     phase = state.get("phase")
     if phase != "model":
+        next_verb = {"measure": "measure", "plan": "plan"}.get(phase, "state")
         raise CommandError(
             "E_GATE",
             f"workflow phase is {phase!r}; edits are only allowed in the model phase; "
-            "complete workflow.measure and freeze workflow.plan first")
+            "complete workflow.measure and freeze workflow.plan first",
+            reason="workflow_phase", phase=phase,
+            next_call={"tool": "bkit_catalog", "arguments": {"domain": "workflow", "verb": next_verb}})
     review_every = int(state.get("review_every", 5))
-    if int(state.get("edit_count", 0)) >= review_every:
+    if int(state.get("edit_count", 0)) + pending_edits >= review_every:
         raise CommandError(
             "E_GATE",
             f"review required: {state.get('edit_count')} edits since the last review "
-            f"(limit {review_every}); call workflow.review with reference + gaps first")
+            f"(limit {review_every}); review first or split the transaction",
+            reason="review_required", pending_edits=pending_edits, review_every=review_every,
+            next_call={"tool": "bkit_catalog", "arguments": {"domain": "workflow", "verb": "review"}})
 
 
 def _workflow_focus_gate(focus: str | None) -> None:
@@ -324,12 +349,26 @@ def _workflow_focus_gate(focus: str | None) -> None:
     if focus and state.get("checked_object") != focus:
         raise CommandError(
             "E_GATE",
-            f"current part {focus!r} is not checked; call workflow.check passed=true first")
+            f"current part {focus!r} is not checked; call workflow.check with actual checks first",
+            reason="verification_required", focus=focus,
+            next_call={"tool": "bkit_catalog", "arguments": {"domain": "workflow", "verb": "check"}})
 
 
 def cmd_focus(args: dict) -> dict:
     """Single-object lock: set, finish or report the current focus object."""
     session.require_ready()
+    if "mode" in args:
+        mode = args["mode"]
+        if mode not in ("precision", "assembly") or len(args) != 1:
+            raise CommandError("E_BAD_ARGS", "pass mode alone: precision or assembly")
+        if mode == "assembly" and (session.workflow_get() or {}).get("active"):
+            raise CommandError(
+                "E_GATE", "assembly mode is unavailable while the precision workflow is active",
+                reason="workflow_active",
+                next_call={"tool": "bkit_edit", "arguments": {"domain": "workflow", "verb": "state"}})
+        _workflow_focus_gate(session.focus_get())
+        session.focus_clear()
+        return {"focus": None, "mode": session.focus_mode(mode)}
     if args.get("finish"):
         previous = session.focus_get()
         _workflow_focus_gate(previous)
@@ -345,7 +384,7 @@ def cmd_focus(args: dict) -> dict:
         _workflow_focus_gate(session.focus_get())
         session.focus_set(name)
         return {"focus": name, "object": name}
-    return {"focus": session.focus_get()}
+    return {"focus": session.focus_get(), "mode": session.focus_mode()}
 
 
 def _selection_counts(obj: Any) -> dict:
@@ -365,6 +404,7 @@ def _edit_state_summary(target: str) -> dict:
     state: dict[str, Any] = {
         "mode": str(getattr(bpy.context, "mode", "OBJECT")),
         "focus": session.focus_get(),
+        "focus_mode": session.focus_mode(),
         "active": getattr(active, "name", None),
         "workflow": None,
         "object": None,
@@ -401,7 +441,7 @@ def cmd_edit(args: dict) -> dict:
     _focus_gate(target, domain, verb)
     _workflow_gate(domain, verb)
     result = domains.edit(target, domain, verb, args.get("props") or {})
-    if domain == "object" and verb == "create" and target:
+    if domain == "object" and verb == "create" and target and session.focus_mode() == "precision":
         session.focus_set(target)
     elif domain == "object" and verb == "rename":
         renamed = result.get("renamed") if isinstance(result, dict) else None
@@ -412,13 +452,25 @@ def cmd_edit(args: dict) -> dict:
     if domain == "file":
         if verb in ("save", "save_as") and not result.get("copy"):
             session.saved(bpy.data.filepath)
-    elif verb not in ("list", "get", "status", "export", "preview", "still", "animation"):
+    elif domain != "workflow" and verb not in ("list", "get", "status", "export", "preview", "still", "animation"):
         session.mark_edited(f"bkit {domain}.{verb}")
     if _is_edit_call(domain, verb):
         session.workflow_count_edit()
     if isinstance(result, dict):
         result["state"] = _edit_state_summary(target)
     return result
+
+
+def cmd_remote_edit(args: dict) -> dict:
+    verb = args.get("verb")
+    if args.get("domain") != "render" or verb not in ("still", "animation", "status", "cancel"):
+        return cmd_edit(args)
+    from bkit import render_jobs
+
+    session.require_ready()
+    target = args.get("target", "")
+    _, props = domains.validate(target, "render", verb, args.get("props", {}))
+    return {"domain": "render", "verb": verb, **render_jobs.command(target, verb, props)}
 
 
 def cmd_txn(args: dict) -> dict:
@@ -433,19 +485,28 @@ def cmd_txn(args: dict) -> dict:
         raise CommandError("E_BAD_ARGS", "dry_run must be a boolean")
     session.require_ready()
     creates = txn.preflight(steps)
-    if creates > 1:
+    if creates > 1 and session.focus_mode() == "precision":
         raise CommandError("E_CONFLICT",
-                           "one transaction may create at most one object; create objects one at a time")
+                           "in precision mode one transaction may create at most one object",
+                           reason="create_limit",
+                           next_call={"tool": "bkit_focus", "arguments": {}})
+    pending_edits = 0
     for index, step in enumerate(steps):
         try:
-            _focus_gate(step.get("target", ""), step.get("domain", ""), step.get("verb", ""))
-            _workflow_gate(step.get("domain", ""), step.get("verb", ""))
+            target, domain, verb = (step.get(key, "") for key in ("target", "domain", "verb"))
+            _focus_gate(target, domain, verb)
+            _workflow_gate(domain, verb, pending_edits)
+            pending_edits += int(_is_edit_call(domain, verb))
         except CommandError as exc:
-            raise CommandError(exc.code, f"step {index}: {exc.message}") from exc
+            raise CommandError(exc.code, f"step {index}: {exc.message}", **(exc.details | {"step": index})) from exc
     if dry_run:
-        return {"dry_run": True, "steps": len(steps), "creates": creates}
+        return {"dry_run": True, "steps": len(steps), "creates": creates,
+                "preflight": {"status": "static_pass",
+                              "checked": ["argument shape", "declared parameters", "supported references", "current gates"],
+                              "not_checked": ["operator execution", "step-dependent scene state", "rollback availability"],
+                              "execution_guaranteed": False}}
     txn.apply(steps)
-    if session.focus_get() is None:
+    if session.focus_get() is None and session.focus_mode() == "precision":
         created = next((step.get("target") for step in steps
                         if step.get("domain") == "object" and step.get("verb") == "create"), None)
         if created:
@@ -1230,6 +1291,7 @@ def cmd_exec(args: dict) -> dict:
     return {"stdout": out.getvalue()[-8000:], "stderr": err.getvalue()[-8000:], "result": result}
 
 def register(executor: Executor) -> None:
+    executor.identity = _document_identity
     executor.register("sys.ping", cmd_ping)
     executor.register("bkit_txn", cmd_txn)
     executor.register("bkit_verify", cmd_verify)
@@ -1238,7 +1300,7 @@ def register(executor: Executor) -> None:
     executor.register("bkit_exec", cmd_exec)
     executor.register("bkit_catalog", cmd_catalog)
     executor.register("bkit_query", cmd_query)
-    executor.register("bkit_edit", cmd_edit)
+    executor.register("bkit_edit", cmd_remote_edit)
     executor.register("scene.list", cmd_scene_list)
     executor.register("object.get", cmd_object_get)
     executor.register("object.set", cmd_object_set)

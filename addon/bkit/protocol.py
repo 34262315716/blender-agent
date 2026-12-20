@@ -17,6 +17,7 @@ from typing import Any, Iterator
 
 HEADER = struct.Struct("!I")
 MAX_FRAME = 8 * 1024 * 1024
+DEFAULT_PORT = 9878
 
 
 class ProtocolError(Exception):
@@ -26,10 +27,11 @@ class ProtocolError(Exception):
 class CommandError(Exception):
     """A handled command failure; code is part of the public contract."""
 
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, **details: Any) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.details = details
 
 
 def encode(message: dict) -> bytes:

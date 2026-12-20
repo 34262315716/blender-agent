@@ -16,8 +16,8 @@
 
 ## 连接与鉴权
 
-- 默认监听 `127.0.0.1:9878`；端口被占用时自动顺延（9879、9880…）。
-- 一连接一客户端；可选 token（偏好里设置，默认空表示接受本地客户端）；token 不匹配返回 `E_AUTH`。
+- 默认监听 `127.0.0.1:9878`，端口被占用时自动顺延。
+- 一连接一客户端。设置 `BKIT_TOKEN` 后，修复版 Blender 与 MCP 共同使用该凭据；不匹配返回 `E_AUTH`。
 - 执行超时默认 30 s；超时后结果保留 600 s、最多 256 条、总 16 MiB、单条 2 MiB；`bkit_result` 按 `request_id` 读回。
 
 ## 命令与工具
@@ -30,9 +30,10 @@
 
 ## 多实例与启动
 
-- 每个 Blender 进程一个端口，注册表在 `%LOCALAPPDATA%/bkit/instances/<pid>.json`。
+- 每个 Blender 进程一个端口，注册表在 `%LOCALAPPDATA%/bkit/instances/<pid>.json`，可通过 `BKIT_HOME` 覆盖根目录。
 - `bkit_instances` 列出在线实例（pid、port、file、started）；`bkit_use` 用 pid、文件路径片段或 `latest` 选择窗口。
-- `bkit_launch` 优先查找 `blender-launcher.exe`（加载用户偏好，界面中文），找不到再退回 `blender.exe`；`BKIT_BLENDER` 或参数可覆盖；启用 bkit 并等待桥接就绪；`factory_startup` 传 `--factory-startup` 跳过其他插件与用户偏好（界面英文）；已有活桥接直接复用。
+- `bkit_launch` 始终用出厂设置启动，并直接从修复版目录加载 addon；已有修复版桥接可以复用。`BKIT_BLENDER` 或参数可指定 Blender 路径。
+- 多实例没有锁定时拒绝写入，单实例首次写入自动锁定。写请求入队后，在 Blender 主线程再次校验进程和文件身份；身份改变返回 `E_CONFLICT`。
 - `file.quit` 在回执发出后 0.15 s 关闭 Blender；有未保存内容需 `discard_unsaved=true`。
 
 ## 错误码

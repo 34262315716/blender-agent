@@ -16,6 +16,12 @@ from bkit.protocol import CommandError
 
 
 class CatalogTest(unittest.TestCase):
+    def test_task_search_prefers_render_set_to_scene_set(self):
+        for query in ("render resolution samples", "\u8bbe\u7f6e\u6e32\u67d3\u5206\u8fa8\u7387"):
+            result = commands.cmd_catalog({"search": query, "limit": 2})
+            self.assertEqual(result["matches"][0]["operation"], "render.set")
+            self.assertEqual(result["matches"][0]["example"]["verb"], "set")
+
     def test_all_examples_are_valid_edit_arguments(self):
         fake_bpy.reset_scene()
         covered = set()

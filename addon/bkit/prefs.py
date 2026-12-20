@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import bpy
 
+from bkit.protocol import DEFAULT_PORT
+
 
 class BKIT_AddonPreferences(bpy.types.AddonPreferences):
     bl_idname = __package__
@@ -11,7 +13,7 @@ class BKIT_AddonPreferences(bpy.types.AddonPreferences):
     port: bpy.props.IntProperty(
         name="Port",
         description="Loopback port for the command bridge",
-        default=9878,
+        default=DEFAULT_PORT,
         min=1024,
         max=65535,
     )

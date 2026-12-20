@@ -48,7 +48,8 @@ class VIEW3D_PT_bkit_bridge(bpy.types.Panel):
         layout = self.layout
         server = _server
         running = bool(server and server.running)
-        port = server.port if server else 9878
+        from bkit.protocol import DEFAULT_PORT
+        port = server.port if server else DEFAULT_PORT
 
         status = layout.box()
         version = ".".join(str(part) for part in bl_info["version"])

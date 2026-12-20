@@ -28,6 +28,18 @@ from bkit.server import Server
 
 
 class ProtocolTest(unittest.TestCase):
+    def test_identity_is_checked_when_a_queued_command_begins(self):
+        executor = Executor()
+        writes = []
+        identity = {"file": "same.blend", "epoch": 0}
+        executor.identity = lambda: identity
+        executor.register("test.write", writes.append)
+        future = executor.submit("test.write", {"value": 1}, identity.copy())
+        identity["epoch"] += 1
+        executor.pump()
+        self.assertEqual(future.exception().code, "E_CONFLICT")
+        self.assertEqual(writes, [])
+
     def test_roundtrip(self):
         message = {"id": "a", "cmd": "sys.ping", "args": {}}
         self.assertEqual(list(protocol.frames(protocol.encode(message))), [message])

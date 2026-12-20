@@ -32,7 +32,7 @@ workflow.measure {data: {部件: 尺寸/比例/位置}}
 workflow.plan {parts: [{name, approach, acceptance}], review_every: 5}
 # model 阶段：object.create（自动聚焦）→ mesh.select → mesh.transform/extrude/...
 workflow.review {gaps: ["差距1", "差距2"], reference: "局部裁切图"}
-workflow.check {passed: true, evidence: {dimensions: [...], mesh_quality: ...}}
+workflow.check {checks: [{kind: "dimension", expected: [1, 2, 0.1]}]}
 bkit_focus {finish: true}
 workflow.finish
 workflow.done

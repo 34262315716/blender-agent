@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import socket
 import sys
 import uuid
@@ -35,7 +36,7 @@ ProtocolError = _protocol.ProtocolError
 _instances = _load("bkit_instances_client", "instances.py")
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 9878
+DEFAULT_PORT = _protocol.DEFAULT_PORT
 PROBE_TIMEOUT = 0.6
 
 
@@ -54,7 +55,10 @@ def probe(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, timeout: float = P
     try:
         with socket.create_connection((host, port), timeout=timeout) as sock:
             sock.settimeout(timeout)
-            send(sock, {"id": "probe", "cmd": "sys.ping", "args": {}})
+            request = {"id": "probe", "cmd": "sys.ping", "args": {}}
+            if token := os.environ.get("BKIT_TOKEN"):
+                request["token"] = token
+            send(sock, request)
             response = recv(sock)
     except (OSError, ValueError, ProtocolError, OverflowError):
         return None
@@ -83,6 +87,7 @@ def list_instances(include_dead: bool = False) -> list[dict]:
         entry["blender"] = pong.get("blender")
         # An empty ping path means an unsaved file, even if the registry lags.
         entry["file"] = pong.get("file") or ""
+        entry["identity"] = pong.get("identity")
         rows.append(entry)
     return rows
 
@@ -114,10 +119,10 @@ def resolve_port(target: str = "") -> int | None:
 
 
 class Client:
-    def __init__(self, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, token: str = "") -> None:
+    def __init__(self, host: str = DEFAULT_HOST, port: int = DEFAULT_PORT, token: str | None = None) -> None:
         self.host = host
         self.port = port
-        self.token = token
+        self.token = os.environ.get("BKIT_TOKEN", "") if token is None else token
         self._sock: socket.socket | None = None
 
     def __enter__(self) -> "Client":
@@ -135,12 +140,14 @@ class Client:
             self._sock = None
         return False
 
-    def call(self, cmd: str, args: dict | None = None) -> dict:
+    def call(self, cmd: str, args: dict | None = None, *, guard: dict | None = None) -> dict:
         if self._sock is None:
             raise RuntimeError("client is not connected; use it as a context manager")
         request = {"id": uuid.uuid4().hex, "cmd": cmd, "args": args or {}}
         if self.token:
             request["token"] = self.token
+        if guard is not None:
+            request["guard"] = guard
         try:
             send(self._sock, request)
             while True:
@@ -171,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("value", nargs="?", default="", help="object name or original request id for sys.result")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
-    parser.add_argument("--token", default="")
+    parser.add_argument("--token")
     parser.add_argument("--location", type=_triplet)
     parser.add_argument("--scale", type=_triplet)
     parser.add_argument("--rotation", type=_triplet)

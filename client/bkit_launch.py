@@ -35,10 +35,8 @@ CANDIDATES = (
     r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe",
 )
 
-ENABLE_SNIPPET = (
-    "import bpy; "
-    "bpy.ops.preferences.addon_enable(module=\"bkit\")"
-)
+ADDON_DIR = Path(__file__).resolve().parents[1] / "addon"
+ENABLE_SNIPPET = f"import sys; sys.path.insert(0, {ascii(str(ADDON_DIR))}); import bkit; bkit.register()"
 
 
 def find_blender(explicit: str = "") -> str:
@@ -72,10 +70,14 @@ def launch(
         raise ValueError("port must be between 1024 and 65535")
     # Options such as --factory-startup must precede --python-expr so the
     # snippet runs after startup settings are applied.
-    command = [blender] + (extra or []) + ["--python-expr", ENABLE_SNIPPET]
+    args = list(extra or [])
+    if "--factory-startup" not in args:
+        args.insert(0, "--factory-startup")
+    command = [blender] + args + ["--python-expr", ENABLE_SNIPPET]
     if dry_run:
         return None, f"would run: BKIT_LAUNCH_PORT={port} " + " ".join(command)
-    if port_open(port=port):
+    pong = probe(port=port, timeout=0.4)
+    if pong and pong.get("identity"):
         return None, f"already running on {port}"
     before = {row.get("pid") for row in _instances.load_rows()}
     process = subprocess.Popen(command, env={**os.environ, "BKIT_LAUNCH_PORT": str(port)})
@@ -91,7 +93,7 @@ def launch(
         if candidate is not None:
             actual = int(candidate["port"])
             pong = probe(port=actual)
-            if pong and pong.get("pid") == candidate.get("pid"):
+            if pong and pong.get("identity") and pong.get("pid") == candidate.get("pid"):
                 return process, (f"listen on {actual} after "
                                  f"{wait - (deadline - time.monotonic()):.1f}s")
         # blender-launcher.exe may hand off to blender.exe and exit at once;

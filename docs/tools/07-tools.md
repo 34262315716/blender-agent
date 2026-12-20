@@ -23,7 +23,7 @@
 
 `bkit_instances` 列出窗口。`bkit_use` 可用 PID、唯一文件路径片段或 `latest` 锁定当前实例。选取失败、窗口关闭、切换文件后需重新选择。空目标恢复自动选择最新在线实例。
 
-`bkit_launch` 自动查找 `blender.exe`（`BKIT_BLENDER` 或 `blender` 参数可覆盖），启动 Blender 并启用 bkit，等待桥接就绪；已有活着的桥接会直接复用。`factory_startup` 传 `--factory-startup`，跳过其他插件与用户偏好。
+`bkit_launch` 自动查找 Blender（`BKIT_BLENDER` 或 `blender` 参数可覆盖），用出厂设置启动独立进程并加载本目录的修复版 addon；可复用已就绪的修复版桥接。
 
 ### Blender 内连接状态
 
@@ -159,7 +159,7 @@
 
 ## 工作流门禁、视口视角与状态摘要（2026-12-16）
 
-- `workflow` 域（9 动词）把「测量 → 计划 → 逐件建模 → 强制回顾 → 验收」做成 opt-in 门禁：`workflow.start` 后进入 measure，`workflow.measure` 记录测量表进入 plan，`workflow.plan {parts, review_every}` 冻结计划进入 model；`workflow.review {gaps}` 记录与原图的差距并清零编辑计数；`workflow.check {passed, evidence}` 记录当前件自检；`workflow.finish` → verify，`workflow.done` → done，`workflow.reset` 退出。未激活时一切照旧。
+- `workflow` 域（9 动词）把「测量 → 计划 → 逐件建模 → 强制回顾 → 验收」做成 opt-in 门禁：`workflow.start` 后进入 measure，`workflow.measure` 记录测量表进入 plan，`workflow.plan {parts, review_every}` 冻结计划进入 model；`workflow.review {gaps}` 记录差距并清零编辑计数，没有差距用 `[]`。`workflow.check {checks}` 对当前件执行 `bkit_verify` 判据；`passed=true` 无法替代判据，后续编辑会使当前验收失效。`workflow.finish` → verify，`workflow.done` → done，`workflow.reset` 退出。
 - 门禁（E_GATE）：非 model 阶段拒绝编辑；每 `review_every` 次编辑未 review 拒绝下一次编辑；焦点物体未 check passed=true 拒绝释放/切换焦点；激活期间 `bkit_exec` 被拒。计划是数据，每件 approach/acceptance 可不同。
 - `ui.view`：设视口视角（direction 或 yaw/pitch、object 取景、location、distance、perspective）；`bkit_see viewport=true` / `ui.screenshot` 在 OBJECT/EDIT/SCULPT/VERTEX_PAINT/WEIGHT_PAINT/TEXTURE_PAINT 六种模式都返回 PNG，region override 取 WINDOW。`bkit_see` 的图片以 MCP 原生 image block 返回。
 - `bkit_query what=selection`：只读返回当前模式 + 选中点/边/面索引与统计。点线面动词省略元素参数时默认作用于当前选区（无选区回退全部）。
@@ -233,7 +233,7 @@
 
 ### 文件与场景：`file` 域 + `scene` 新增动词
 
-- `file.save`：有 `path` 就存到那，没有就存回当前 `bpy.data.filepath`（无路径时 `E_BAD_ARGS`，提示用 `save_as`）。
+- `file.save` 只回写当前 `bpy.data.filepath`。无当前文件路径或需要写入另一文件时，用 `file.save_as`。
 - `file.save_as` 使用绝对路径。目标已存在时必须指定 `overwrite=true`。`copy=true` 保持当前文件路径，另存副本同样需要明确允许覆盖。
 - `file.new` 会检查 Blender 和插件记录的未保存状态。有未保存工作时，只有明确传入 `discard_unsaved=true` 才允许排队。`reload_scheduled=true` 仅表示已排队，等待期间拒绝新写入。执行前会复核文件路径、场景和未保存标记。重载后重新查询实例和场景，再继续编辑。
 - `file.quit` 在回执发出后关闭 Blender（`quit_scheduled=true`）。有未保存工作时同样要求显式 `discard_unsaved=true`；想保留改动先调 `file.save` / `file.save_as` 再关闭。
@@ -278,9 +278,9 @@
 ### 渲染 / 合成 / 舞台（2026-12-04）
 
 - `render.set` 的 `engine` **按赋值回读**判定，不查枚举：Blender 5.3（本机 5.1.2 同样）的 `render.engine` 枚举只报 `BLENDER_EEVEE`，但赋 `CYCLES` / `BLENDER_WORKBENCH` 都能成功。别名 `EEVEE` / `WORKBENCH` 自动映射；`samples` 按当前引擎写 `cycles.samples` 或 `eevee.taa_render_samples`。
-- `render.still` / `animation` 是**同步阻塞**：临时改 `scene.render.filepath`（可带 `frame` / 帧范围），渲染完恢复。`still` 实测 64×64 Workbench 首帧约 1.5 s、后续 10 ms 级；动画按帧数线性增长。客户端自己定 socket 超时，域层不开线程。
+- 通过桥接调用 `render.still` / `render.animation` 时，先在对象模式保存临时场景副本，然后启动无头 Blender 并返回 `job_id` 和 `state`。保存快照短时占用主线程，渲染在独立进程执行。每个桥接同时只运行一个渲染任务。直接调用域函数仍为同步。
 - `animation` 的输出命名是 Blender 原生规则：`path` 整体当前缀，再拼 4 位帧号与图片扩展名 —— `anim.png` 得到 `anim.png0001.png`（实测 5.1.2）。返回 `pattern` 说明模板，`files` / `missing` 是逐帧核对的结果。路径带 `#` 时按 `#` 替换、不再追加扩展名。
-- `render.cancel` 调 `bpy.ops.render.cancel()` 并包 `try`：这个算子在 5.1.2 上调用会报 `could not be found`，此时返回 `{"cancelled": false, "detail": ...}` 而不是抛错。同步渲染期间无法从同一线程取消，它的价值在后台/残留作业。
+- `render.status` 的 `job` 包含最近一次远程任务的状态和结果；终态为 `finished`、`failed`、`cancelled`。`render.cancel` 请求终止无头进程，再查 `render.status` 确认终态；取消不删除已写出的部分帧。
 - `compositing` 走 Blender 5.3 的 `scene.compositing_node_group`（5.1.2 已实测存在；`scene.node_tree` 已移除）。`create` 建 `CompositorNodeTree`、加 `Image` 输出接口，并连好 `Render Layers → Group Output` 的最小图；之后 `node_add` / `node_link` / `node_set` / `node_remove` 全走节点组数据 API，**不需要 NODE_EDITOR**。`node_set` 先找输入 socket（写 `default_value`）再找节点属性，类型不对转 `E_BAD_ARGS`。
 - `preview` 渲染当前合成结果并恢复 `use_nodes` 与输出路径。实测加一个 `CompositorNodeInvert` 后输出文件从 4317 字节变为 3647 字节，确认合成图真的被求值。
 - `stage` 补的是 `scene` 域之外的部分：`units`（`unit_settings`）、`gravity`（`value` 取绝对值放到 -Z）、`activate`（切 `window.scene`；无 window 时 `E_FORBIDDEN`）、`list`、`frame`（`frame_set` + 范围）。全部在后台可跑。

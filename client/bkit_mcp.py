@@ -16,13 +16,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bkit_client import (
     Client,
+    DEFAULT_PORT,
     ProtocolError,
     list_instances,
     ping_result,
     select_instance,
 )
 
-PORT = int(os.environ.get("BKIT_PORT", "9878"))
+PORT = int(os.environ.get("BKIT_PORT", str(DEFAULT_PORT)))
 # Which Blender window to drive when several are open: a pid, a substring of
 # the .blend path, or "latest". Empty means the newest live instance.
 TARGET = os.environ.get("BKIT_TARGET", "").strip()
@@ -32,17 +33,21 @@ _RESULT_TARGETS: OrderedDict[str, dict] = OrderedDict()
 _RESULT_TARGET_CAPACITY = 256
 
 
-def _current_instance() -> dict | None:
+def _current_instance(*, writing: bool = False) -> dict | None:
     global _selection
-    rows = list_instances()
+    rows = list_instances(include_dead=True) if writing and not TARGET else list_instances()
     if not TARGET:
+        if writing and len(rows) > 1:
+            raise ConnectionError("multiple registered Blender instances; select one with bkit_use before writing")
+        if writing and (not rows or not rows[0]["alive"]):
+            raise ConnectionError("no available registered Blender instance; refusing to route the write")
         return select_instance(rows, "")
     if _selection is None or _selection[0] != TARGET:
         _selection = (TARGET, select_instance(rows, TARGET))
     chosen = _selection[1]
     if chosen:
         for row in rows:
-            if all(row.get(key) == chosen.get(key) for key in ("pid", "started", "host", "port", "file")):
+            if all(row.get(key) == chosen.get(key) for key in ("pid", "started", "host", "port", "file", "identity")):
                 return row
     raise ConnectionError(f"target {TARGET!r} unavailable, changed or ambiguous. Select a window with bkit_use")
 
@@ -88,12 +93,14 @@ _QUERY_FIELDS = {
 TOOLS = [
     {
         "name": "bkit_catalog",
-        "description": "Call with no arguments for domains, with domain for verbs, or domain+verb for the props table, target kind, per-parameter help with enums and defaults, and a bkit_edit example. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
+        "description": "Find an operation with search (e.g. 'render resolution'), list domains with no arguments, or describe a known domain and verb. Search returns ranked operations and call examples.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "domain": {"type": "string"},
                 "verb": {"type": "string"},
+                "search": {"type": "string", "minLength": 1, "maxLength": 200},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 10, "default": 5},
             },
         },
     },
@@ -126,17 +133,21 @@ TOOLS = [
                 "verb": {"type": "string"},
                 "props": {"type": "object"},
             },
-            "required": ["target", "domain", "verb"],
+            "required": ["domain", "verb"],
+            "additionalProperties": False,
         },
     },
     {
         "name": "bkit_txn",
-        "description": "Preflight up to 32 steps. Dry-run by default. Applied batches roll back on runtime failure. Exclude external effects such as file, io, render, preferences, ui and text.run. Applied results carry the same state tail as bkit_edit. Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
+        "description": "Run up to 32 undoable edit steps. Default dry_run is static validation, not an execution guarantee. Set dry_run=false to apply. Use bkit_focus mode=assembly for multiple object creates.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "steps": {"type": "array", "items": {"type": "object"}},
-                "dry_run": {"type": "boolean"},
+                "steps": {"type": "array", "minItems": 1, "maxItems": 32, "items": {
+                    "type": "object", "required": ["domain", "verb"], "additionalProperties": False,
+                    "properties": {"domain": {"type": "string"}, "verb": {"type": "string"},
+                                   "target": {"type": "string"}, "props": {"type": "object"}}}},
+                "dry_run": {"type": "boolean", "default": True},
             },
             "required": ["steps"],
         },
@@ -199,12 +210,13 @@ TOOLS = [
     },
     {
         "name": "bkit_focus",
-        "description": "Single-object focus lock. Call with object to lock onto that object; while locked, edits to any other object are rejected with E_CONFLICT. object.create automatically locks the newly created object, so create one object at a time and call {finish: true} before starting the next. One bkit_txn may create at most one object. Call with no arguments to read the current focus. Multiple read-only and edit calls for the focused object may be issued together in one program (PTC). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
+        "description": "Inspect focus or select precision (single-object lock) or assembly (no automatic lock; supports multi-object transactions). In precision, finish=true releases the current object after any required workflow check.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "object": {"type": "string", "description": "Object to lock onto. Cannot be combined with finish."},
                 "finish": {"type": "boolean", "description": "Release the current focus lock."},
+                "mode": {"type": "string", "enum": ["precision", "assembly"]},
             },
         },
     },
@@ -253,7 +265,7 @@ TOOLS = [
     },
     {
         "name": "bkit_launch",
-        "description": "Start Blender with the bkit add-on enabled and wait for the bridge. Prefers blender-launcher.exe (loads user preferences, e.g. Chinese UI) and falls back to blender.exe; BKIT_BLENDER or the blender argument overrides. A live bridge is reused. factory_startup skips other add-ons and user preferences (English UI). Companion skill: bkit-kit (load it with the skill tool first; read its cards with bkit_skill).",
+        "description": "Start a separate Blender with factory settings and the repair add-on from this checkout, or reuse a repair bridge at the requested port. BKIT_BLENDER or the blender argument overrides the executable.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -261,7 +273,7 @@ TOOLS = [
                 "port": {"type": "integer", "minimum": 1024, "maximum": 65535},
                 "wait_seconds": {"type": "number", "minimum": 1, "maximum": 300},
                 "args": {"type": "array", "items": {"type": "string"}, "description": "Extra Blender command-line arguments."},
-                "factory_startup": {"type": "boolean", "description": "Pass --factory-startup to skip other add-ons and preferences."},
+                "factory_startup": {"type": "boolean", "description": "Retained for compatibility. Repair launches always use factory settings."},
                 "dry_run": {"type": "boolean", "description": "Print the command without launching."},
             },
             "additionalProperties": False,
@@ -295,18 +307,53 @@ def _content_for(response: dict) -> list[dict]:
     harness attach the picture directly.
     """
     result = response.get("result") if isinstance(response, dict) else None
-    image = None
-    if isinstance(result, dict) and isinstance(result.get("image"), str) and result["image"]:
-        image = result["image"]
-        trimmed = dict(response)
-        trimmed_result = dict(result)
-        trimmed_result.pop("image", None)
-        trimmed["result"] = trimmed_result
-        response = trimmed
+    nested = result.get("response") if isinstance(result, dict) else None
+    source = nested.get("result") if isinstance(nested, dict) else result
+    image = source.get("image") if isinstance(source, dict) else None
+    if isinstance(image, str) and image:
+        clean = {key: value for key, value in source.items() if key != "image"}
+        result = {**result, "response": {**nested, "result": clean}} if nested else clean
+        response = {**response, "result": result}
     content = [{"type": "text", "text": json.dumps(response, ensure_ascii=False)}]
-    if image:
+    if isinstance(image, str) and image:
         content.append({"type": "image", "data": image, "mimeType": "image/png"})
     return content
+
+
+def _structured_result(name, response, arguments):
+    error = response.get("error") or {}
+    body = response.get("result") or {}
+    body = body if isinstance(body, dict) else {}
+    original = body.get("response") if name == "bkit_result" else None
+    outcome = original or response
+    data = outcome.get("result")
+    result = data if isinstance(data, dict) else {}
+    job = result.get("job")
+    if result.get("job_id"):
+        job = result
+    acceptance = result.get("acceptance")
+    if name == "bkit_verify" and "passed" in result:
+        acceptance = result
+    details = {"request": {"id": error.get("request_id") or outcome.get("id"),
+                           "state": error.get("state") or ("completed" if outcome.get("ok") else "failed")}}
+    if job:
+        details["job"] = job
+        if job.get("state") in ("running", "cancelling"):
+            details["next_call"] = {"tool": "bkit_edit", "arguments": {"domain": "render", "verb": "status",
+                                    "target": arguments.get("target", "")}}
+    if acceptance is not None:
+        details["acceptance"] = acceptance
+    if "error" in outcome or error:
+        details["error"] = outcome.get("error") or error or None
+    recovery = (outcome.get("error") or error).get("next_call")
+    if recovery:
+        details["next_call"] = recovery
+    if error.get("code") in ("E_TIMEOUT", "E_PENDING") and error.get("state") != "cancelled":
+        details["next_call"] = {"tool": "bkit_result", "arguments": {"request_id": error.get("request_id") or response.get("id")}}
+    if isinstance(result.get("image"), str):
+        data = {key: value for key, value in result.items() if key != "image"}
+    details["data"] = data if outcome.get("ok") else None
+    return details
 
 
 def handle(request: dict) -> None:
@@ -433,8 +480,9 @@ def handle(request: dict) -> None:
             _error(request_id, -32602, "request_id must be a non-empty string")
             return
         try:
+            writing = name in {"bkit_edit", "bkit_exec", "bkit_focus", "bkit_see", "bkit_txn"}
             pinned = _RESULT_TARGETS.get(original_id)
-            row = pinned or _current_instance()
+            row = pinned or _current_instance(writing=writing)
             port = row["port"] if row else PORT
             with Client(port=port) as client:
                 # Results are read by the socket server while the main thread
@@ -443,13 +491,20 @@ def handle(request: dict) -> None:
                     pid = pinned["pid"]
                 else:
                     pong = ping_result(client.call("sys.ping"))
-                    if not pong or (row and (pong["pid"] != row["pid"] or pong.get("file") != row["file"])):
+                    if not pong or (row and (pong["pid"] != row["pid"] or pong.get("file") != row["file"]
+                                              or pong.get("identity") != row.get("identity"))):
                         raise ConnectionError(f"could not confirm window identity on {port}")
                     pid = pong["pid"]
                 if lookup:
                     response = client.call("sys.result", {"request_id": original_id, "pid": pid})
                 else:
-                    response = client.call(name, arguments)
+                    guard = pong.get("identity")
+                    if writing and not isinstance(guard, dict):
+                        raise ConnectionError("bridge does not support guarded writes; use the repair addon")
+                    response = client.call(name, arguments, guard=guard if writing else None)
+                    if writing and not TARGET and row is not None:
+                        TARGET = str(pid)
+                        _selection = (TARGET, row)
                     if (response.get("error") or {}).get("code") == "E_TIMEOUT":
                         _RESULT_TARGETS[response["id"]] = {"port": port, "pid": pid}
                         while len(_RESULT_TARGETS) > _RESULT_TARGET_CAPACITY:
@@ -460,6 +515,12 @@ def handle(request: dict) -> None:
                 "id": request_id,
                 "result": {
                     "content": [{"type": "text", "text": f"bridge error: {exc}. Targets: {instance_summary()}"}],
+                    "structuredContent": {
+                        "request": {"id": None, "state": "failed"},
+                        "error": {"code": "E_BRIDGE", "message": str(exc)},
+                        "next_call": {"tool": "bkit_instances", "arguments": {}},
+                        "data": None,
+                    },
                     "isError": True,
                 },
             })
@@ -472,6 +533,7 @@ def handle(request: dict) -> None:
             "id": request_id,
             "result": {
                 "content": _content_for(response),
+                "structuredContent": _structured_result(name, response, arguments),
                 "isError": failed,
             },
         })

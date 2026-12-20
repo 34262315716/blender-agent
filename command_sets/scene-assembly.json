@@ -16,9 +16,10 @@
     {
       "id": "place",
       "name": "落位",
-      "prompt": "逐件用 transform.set 摆放。通过 bkit_query 的 object.bounds 读取世界空间最低点，对水平面用 bkit_verify 的 ground_gap 检查间隙。父级和修改器调整结束后复测。",
+      "prompt": "用 bkit_focus {\"mode\":\"assembly\"} 进入多对象装配模式，再用 transform.set 摆放。通过 bkit_query 的 object.bounds 读取世界空间最低点，对水平面用 bkit_verify 的 ground_gap 检查间隙。父级和修改器调整结束后复测。",
       "tools": [
         "bkit_query",
+        "bkit_focus",
         "bkit_edit",
         "bkit_verify"
       ]
@@ -44,7 +45,7 @@
     {
       "id": "render-deliver",
       "name": "出图交付",
-      "prompt": "按交付要求设 scene.set（分辨率、采样），bkit_see 出图检查，最后 io.export 导出场景或对象。报告里写清楚：渲了几张、每张多大、有没有不合格项。",
+      "prompt": "用 render.set 设置分辨率、采样；bkit_see 看预览，正式出图用 render.still 并通过 render.status 等待完成，最后按需 io.export。报告写清出图尺寸、数量和未通过项。",
       "tools": [
         "bkit_edit",
         "bkit_see"

@@ -2,6 +2,16 @@
 
 让 AI Agent 通过 JSON 命令操作 Blender。用 `bkit_query` 读场景，`bkit_edit` 做单次修改，`bkit_txn` 处理需要一起撤销的步骤。
 
+## Agent 使用
+
+默认桥接端口为 `9878`，登记目录为 `%LOCALAPPDATA%/bkit`。在另一份 checkout 并行试用时，为该 MCP 另设 `BKIT_PORT=19978` 和独立的 `BKIT_HOME`；由 `bkit_launch` 启动的 Blender 会继承登记目录，并直接加载该 checkout 的 addon。需要鉴权时在 MCP 进程环境中设置 `BKIT_TOKEN`，启动的 Blender 会继承它。
+
+- 多实例时，先用 `bkit_instances` 列出窗口并通过 `bkit_use` 锁定目标。单实例首次写入会自动锁定；打开或另存为另一文件后要重新选择。
+- `file.save` 只回写当前 `.blend`；另存用 `file.save_as`，覆盖现有文件必须指定 `overwrite=true`。事务不接收工作流、通用操作符和外部文件写入。
+- 远程 `render.still` / `render.animation` 启动无头任务；通过 `render.status` 读取 `job`，用 `render.cancel` 请求取消。`bkit_see` 仍是同步预览。
+
+Agent 可以用 `bkit_catalog {"search":"渲染分辨率"}` 按目标找操作。`bkit_focus {"mode":"assembly"}` 适用于多零件装配，`precision` 保留逐件焦点门禁。事务默认只做静态预检，不保证 Blender 算子一定成功。MCP 回执保留兼容的文本内容，同时在 `structuredContent` 分开提供 `request`、`job`、`acceptance` 和可用时的 `next_call`。
+
 > 2026-12-16 · **bkit 0.2.0 / 42 个域 / 798 个单元测试 / 43 个真机脚本 / 14 个 MCP 工具**。本阶段收尾见 [阶段总结](docs/history/11-milestone-2026-12-14.md)；逐项变更见 [变更日志](CHANGELOG.md)；工具说明见 [工具说明](docs/tools/07-tools.md)。
 
 ## 为什么重造

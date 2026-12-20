@@ -184,7 +184,8 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(CommandError) as caught:
             run_edit("Box", "transform", "set", {"location": [3, 0, 0]})
         self.assertEqual(code(caught.exception), "E_GATE")
-        call("", "workflow", "review", {"gaps": ["too wide"]})
+        result = call("", "workflow", "review", {"gaps": []})
+        self.assertEqual(result["gaps"], 0)
         run_edit("Box", "transform", "set", {"location": [3, 0, 0]})
         state = call("", "workflow", "state", {})
         self.assertEqual(len(state["workflow"]["reviews"]), 1)
@@ -212,7 +213,16 @@ class WorkflowTest(unittest.TestCase):
         with self.assertRaises(CommandError) as caught:
             commands.cmd_focus({"finish": True})
         self.assertEqual(code(caught.exception), "E_GATE")
-        call("", "workflow", "check", {"passed": True, "evidence": {"dimensions": [2, 2, 2]}})
+        with self.assertRaises(CommandError):
+            call("", "workflow", "check", {"passed": True})
+        criteria = {"checks": [{"kind": "location", "expected": [0, 0, 0]}]}
+        self.assertTrue(call("", "workflow", "check", criteria)["passed"])
+        run_edit("Box", "transform", "set", {"location": [1, 0, 0]})
+        with self.assertRaises(CommandError):
+            commands.cmd_focus({"finish": True})
+        self.assertFalse(call("", "workflow", "check", criteria)["passed"])
+        criteria["checks"][0]["expected"] = [1, 0, 0]
+        self.assertTrue(call("", "workflow", "check", criteria)["passed"])
         result = commands.cmd_focus({"finish": True})
         self.assertEqual(result["finished"], "Box")
 
@@ -313,6 +323,18 @@ class ScalePolicyTest(unittest.TestCase):
 
 
 class McpImageTest(unittest.TestCase):
+    def test_structured_reply_keeps_transport_jobs_and_checks_separate(self):
+        pending = {"id": "poll", "ok": False, "error": {"code": "E_PENDING", "state": "running", "request_id": "work"}}
+        parsed = bkit_mcp._structured_result("bkit_result", pending, {})
+        self.assertEqual(parsed["request"], {"id": "work", "state": "running"})
+        self.assertEqual(parsed["next_call"]["arguments"], {"request_id": "work"})
+        job = {"id": "render", "ok": True, "result": {"job_id": "job", "state": "running"}}
+        parsed = bkit_mcp._structured_result("bkit_edit", job, {})
+        self.assertEqual(parsed["request"]["state"], "completed")
+        self.assertEqual(parsed["job"]["state"], "running")
+        verify = {"id": "verify", "ok": True, "result": {"passed": False, "checks": []}}
+        self.assertFalse(bkit_mcp._structured_result("bkit_verify", verify, {})["acceptance"]["passed"])
+
     def test_content_for_image_returns_native_block(self):
         response = {"ok": True, "result": {"viewport": True, "image": "AAAA", "bytes": 4}}
         content = bkit_mcp._content_for(response)

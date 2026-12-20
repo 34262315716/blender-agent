@@ -160,7 +160,7 @@ workflow.measure {data: {部件: 尺寸/比例/位置}}        # 测量表 → �
 workflow.plan {parts: [{name, approach, acceptance}], review_every: 5}   # 冻结计划 → model 阶段
 # 逐件建模：object.create（自动聚焦）→ 点线面编辑 ...
 workflow.review {gaps: ["差距1", "差距2"], reference: "局部裁切图"}    # 每 review_every 次编辑必须回顾原图
-workflow.check {passed: true, evidence: {dimensions: [...]}}          # 当前件自检通过
+workflow.check {checks: [{kind: "dimension", expected: [1, 2, 0.1]}]} # 实测当前件，检查 passed
 bkit_focus {finish: true} → 下一件
 workflow.finish → workflow.done
 ```

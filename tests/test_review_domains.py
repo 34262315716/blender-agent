@@ -25,11 +25,22 @@ class DomainWriteTests(unittest.TestCase):
     def test_cancelled_save_never_reports_success(self):
         with tempfile.TemporaryDirectory() as directory:
             dest = str(Path(directory) / "cancelled.blend")
+            bpy.data.filepath = dest
             for verb in ("save", "save_as"):
                 with patch.object(bpy.ops.wm, verb + "_mainfile", return_value={"CANCELLED"}):
                     with self.assertRaises(CommandError) as caught:
                         domains.edit("", "file", verb, {"path": dest})
                     self.assertEqual(caught.exception.code, "E_OPERATOR")
+
+    def test_save_cannot_overwrite_a_different_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            dest = Path(directory) / "other.blend"
+            dest.write_bytes(b"untouched")
+            bpy.data.filepath = str(dest.with_name("current.blend"))
+            with self.assertRaises(CommandError) as caught:
+                domains.edit("", "file", "save", {"path": str(dest)})
+            self.assertEqual(caught.exception.code, "E_CONFLICT")
+            self.assertEqual(dest.read_bytes(), b"untouched")
 
     def test_copy_requires_overwrite_and_preserves_current_path(self):
         with tempfile.TemporaryDirectory() as directory:

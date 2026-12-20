@@ -9,7 +9,22 @@ _reload = None
 _modifier_rev: dict = {}
 _modifier_seen: dict = {}
 _focus: str | None = None
+_focus_mode = "precision"
 _workflow: dict | None = None
+_file_epoch = 0
+
+
+def file_epoch():
+    return _file_epoch
+
+
+def snapshot_edit_state():
+    return _edited, _modifier_rev.copy(), _modifier_seen.copy()
+
+
+def restore_edit_state(state):
+    global _edited, _modifier_rev, _modifier_seen
+    _edited, _modifier_rev, _modifier_seen = state
 
 
 def focus_get():
@@ -28,6 +43,23 @@ def focus_set(name):
 def focus_clear():
     global _focus
     _focus = None
+
+
+def focus_mode(mode=None):
+    global _focus_mode
+    if mode is not None:
+        _focus_mode = mode
+    return _focus_mode
+
+
+def invalidate_acceptance(*_args):
+    if _workflow is not None:
+        _workflow["checked_object"] = None
+
+
+def depsgraph_updated(_scene, depsgraph):
+    if any(update.is_updated_transform or update.is_updated_geometry for update in depsgraph.updates):
+        invalidate_acceptance()
 
 
 def workflow_get():
@@ -49,6 +81,7 @@ def workflow_count_edit():
     """Count one edit toward the next forced review."""
     if _workflow is not None and _workflow.get("active"):
         _workflow["edit_count"] = int(_workflow.get("edit_count", 0)) + 1
+        invalidate_acceptance()
 
 
 def _modifier_key(obj):
@@ -123,10 +156,12 @@ def saved(path):
 
 
 def loaded(_path):
-    global _edited, _reload, _focus, _workflow
+    global _edited, _reload, _focus, _focus_mode, _workflow, _file_epoch
+    _file_epoch += 1
     _edited = False
     _reload = None
     _focus = None
+    _focus_mode = "precision"
     _workflow = None
     _modifier_rev.clear()
     _modifier_seen.clear()
@@ -134,7 +169,7 @@ def loaded(_path):
 
 def register():
     handlers = bpy.app.handlers
-    for events, callback in ((handlers.load_post, loaded), (handlers.save_post, saved)):
+    for events, callback in _handler_pairs(handlers):
         if callback not in events:
             events.append(handlers.persistent(callback))
 
@@ -145,6 +180,15 @@ def unregister():
         bpy.app.timers.unregister(_reload)
     _reload = None
     handlers = bpy.app.handlers
-    for events, callback in ((handlers.load_post, loaded), (handlers.save_post, saved)):
+    for events, callback in _handler_pairs(handlers):
         if callback in events:
             events.remove(callback)
+
+
+def _handler_pairs(handlers):
+    for name, callback in (("load_post", loaded), ("save_post", saved),
+                           ("depsgraph_update_post", depsgraph_updated),
+                           ("undo_post", invalidate_acceptance), ("redo_post", invalidate_acceptance)):
+        events = getattr(handlers, name, None)
+        if events is not None:
+            yield events, callback

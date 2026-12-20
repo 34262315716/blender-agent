@@ -54,9 +54,17 @@ def run():
     for dry in (True, False):
         rejects("E_NOT_FOUND", commands.cmd_txn, {"steps": [scale, boolean], "dry_run": dry})
         rejects("E_FORBIDDEN", commands.cmd_txn, {"steps": [scale, new], "dry_run": dry})
+        reset = {"domain": "workflow", "verb": "reset"}
+        original_workflow = {"active": True, "phase": "model", "edit_count": 0}
+        session.workflow_set(original_workflow.copy())
+        rejects("E_FORBIDDEN", commands.cmd_txn, {"steps": [scale, reset], "dry_run": dry})
+        assert session.workflow_get() == original_workflow
+        session.workflow_clear()
     create = dict(domain="object", verb="create", target="Cutter")
     invalid = {**boolean, "props": {"type": "BEVEL", "bogus_setting": 1}}
-    rejects("E_TXN", commands.cmd_txn, {"steps": [scale, create, boolean, invalid], "dry_run": False})
+    rejects("E_BAD_ARGS", commands.cmd_txn, {"steps": [scale, create, boolean, invalid]})
+    invalid_runtime = dict(domain="mesh", verb="bevel", target="Cube", props={"edges": [1000], "width": 0.01})
+    rejects("E_TXN", commands.cmd_txn, {"steps": [scale, create, boolean, invalid_runtime], "dry_run": False})
     cube = bpy.data.objects["Cube"]
     assert cube.location.x == 8 and tuple(cube.scale) == (1, 1, 1)
     assert not cube.modifiers and "Cutter" not in bpy.data.objects
